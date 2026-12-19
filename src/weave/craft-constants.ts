@@ -46,3 +46,21 @@ export const SLIT_MIN_RUN_DEFAULT = 3;
  * order of 15–30 warps/cm.
  */
 export const WARPS_PER_CM = 24;
+
+/**
+ * Weft picks rendered per design row. The brief defines one row segment as
+ * "one shuttle's round trip" (一个梭子的一次往返), and a round trip is two
+ * picks: out and back. Each pick alternates over/under the warps relative
+ * to the previous pick (plain weave).
+ * Source: the brief's definition. With ROW_RATIO 0.62 this gives
+ * 2 × 0.62 ≈ 1.24 picks per warp pitch, i.e. weft denser than warp, which
+ * is the right direction for weft-faced tapestry. TODO: verify the actual
+ * ratio against measured pieces.
+ */
+export const PICKS_PER_ROW_DEFAULT = 2;
+
+/**
+ * Raw (undegummed) silk warp colour, sRGB. Off-white, slightly yellow.
+ * TODO: verify; chosen by eye.
+ */
+export const WARP_COLOR_SRGB: [number, number, number] = [0.86, 0.82, 0.71];

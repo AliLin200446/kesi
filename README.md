@@ -20,7 +20,7 @@ Vite + TypeScript + raw WebGL2 / GLSL ES 3.00, lil-gui. No backend.
 | --- | --- |
 | `src/weave/` | Weave State and the weaving plan. Pure TS, unit tested. |
 | `src/weave/craft-constants.ts` | Every craft fact, each with its source or `TODO: verify`. |
-| `src/render/` | GL wrapper, renderer, `shaders/*.glsl` (imported as `?raw`). |
+| `src/render/` | GL wrapper, renderer, `shaders/` (`cloth.frag`, imported as `?raw`). |
 | `src/interact/` | Camera (wheel zoom about the cursor, drag pan, pinch, double-click to fit). |
 | `src/ui/` | HUD read-outs, palette strip, styles. |
 
@@ -77,16 +77,62 @@ or two doesn't make slits either. See `src/weave/plan.ts` and
 
 ### Known issues / open questions
 - **`ROW_RATIO = 0.62` (经细纬粗) needs a source.** Real kesi packs the weft
-  much denser than the warp, which suggests rows per warp ≥ 1. This depends
-  on whether one design row is one pick or one round trip. Kept as a GUI
-  parameter until checked. See `craft-constants.ts`.
+  much denser than the warp. Since Phase 2 renders each row as 2 picks (one
+  round trip), 0.62 works out to about 1.24 picks per warp pitch, which is
+  the right direction. The real figure still needs a source. See
+  `craft-constants.ts`.
 - `WARPS_PER_CM` and `SLIT_MIN_RUN_DEFAULT` are marked `TODO: verify`.
 - k-means runs on the main thread (about 50 ms at 480 × 186 × 12). That's
   fine now; move it to a worker if image input makes it slow.
 - Rebuilding re-runs k-means, so changing `slitMinRun` alone recomputes the
   palette as well. It's cheap and deterministic, but wasteful.
 
-### Next: Phase 2
-Silk rendering: weft cylinders over and under alternate warps, analytic
-normals, Kajiya-Kay two-lobe sheen along the weft, raw-silk warp, light
-controls, `hash(row, segment)` dye jitter.
+### Phase 2 — done
+Silk rendering, all from the state texture (`src/render/shaders/cloth.frag`):
+- **Picks.** Each design row is woven as `picksPerRow` picks (default 2,
+  because the brief defines a segment as one shuttle round trip, out and
+  back). Pick `p` passes over warp `w` when `(w + p)` is odd, so
+  neighbouring picks alternate (plain weave).
+- **Weft.** An elliptic cylinder across the pick (`sqrt(1-u²)`) that
+  undulates along x: higher over a warp, lower under it. Filaments are small
+  ridges across the pick, each with its own tone, and they fade out below
+  about 2 px.
+- **Warp.** A raw-silk cylinder, matte, lower than the weft crown, so it
+  only shows as slivers between picks. Where a cell is unwoven
+  (`woven = 0`) the warp shows at full height, ready for Phase 5.
+- **Normals.** Analytic derivatives of that height field.
+- **Sheen.** Two-lobe Kajiya-Kay with the tangent along the weft, tilted by
+  the undulation and by `twist`. The primary lobe is sharp and half-tinted;
+  the secondary is broad, thread-coloured, and shifted along the normal by
+  `sheenShift`. A small per-filament jitter on the shift adds sparkle.
+  Light controls: azimuth, elevation, auto-rotate, intensity, ambient,
+  exposure, sheen.
+- **Dye jitter.** `hash(row, segment)` gives every shuttle pass its own
+  small lightness and hue offset, about the grey axis in linear RGB.
+- **Colour pipeline.** Linear light throughout, a soft highlight shoulder,
+  sRGB out.
+- **Multi-scale without moiré.** Radiance is linear in the thread colour,
+  `L = thread·A + B`. A pre-pass renders A and B over one periodic unit
+  (2 warps × 2 picks, 128², RGBA16F) and mip-averages it to 1×1, giving the
+  exact far-field response of the same model. Below about 1.5 px per pick
+  the screen uses `avg(thread)·A_far + B_far`, with a 4×4 box filter under
+  2 px per cell. Between about 1.5 and 5 px it blends into the full shading
+  with 2×2 rotated-grid supersampling. So the far view is the average of the
+  near view, not a separate look.
+- **Flat mode** (`渲染 render: flat`) is kept for comparison.
+- **Performance** (2048×1536 canvas, about 1.5× 1080p, GPU time incl.
+  sync): 0.7 ms close up, 1.7 ms at fit, 2.0 ms worst case (transition band).
+
+### Known issues (Phase 2)
+- Segment ends are not modelled yet: wefts of neighbouring colours just
+  meet. U-turns around the boundary warp and the open slit come in Phase 3.
+- With light near the sheen angle (default azimuth 62°) the far view picks
+  up a grey haze over dark colours. That's the averaged primary lobe and is
+  physically plausible for silk, but worth tuning by eye for the video.
+- Sheen exponents (220 / 28) and the warp height are chosen by eye.
+- The B channel holds the segment index mod 256. Rows with more than 256
+  segments would repeat jitter values (current max is 25).
+
+### Next: Phase 3
+Slits (the weft U-turns around the boundary warp and a gap opens),
+joins (搭梭), backlight mode (light through the slits), and the flip side.

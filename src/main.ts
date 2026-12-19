@@ -1,5 +1,5 @@
 import GUI from 'lil-gui';
-import { Renderer, type ViewOptions } from './render/renderer';
+import { Renderer, type SilkParams, type ViewOptions } from './render/renderer';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
 import { buildWeave, packStateTexture, type BuildResult, type LoomParams } from './weave/build';
 import { makeTestPattern } from './weave/test-pattern';
@@ -11,6 +11,8 @@ import {
   ROW_RATIO_DEFAULT,
   ROW_RATIO_RANGE,
   SLIT_MIN_RUN_DEFAULT,
+  PICKS_PER_ROW_DEFAULT,
+  WARP_COLOR_SRGB,
 } from './weave/craft-constants';
 import { renderHover, renderPalette, renderStats } from './ui/hud';
 
@@ -27,7 +29,26 @@ const loom: LoomParams = {
   slitMinRun: SLIT_MIN_RUN_DEFAULT,
   seed: 1,
 };
-const view: ViewOptions = { showGrid: true, showSlits: false, sourceMix: 0, hoverRow: -1 };
+const view: ViewOptions = { showGrid: false, showSlits: false, sourceMix: 0, hoverRow: -1 };
+
+const silk: SilkParams = {
+  mode: 'silk',
+  lightAzimuth: 62,
+  lightElevation: 38,
+  lightIntensity: 1.0,
+  ambient: 0.16,
+  sheen: 0.6,
+  sheenShift: 0.35,
+  exposure: 1.0,
+  picksPerRow: PICKS_PER_ROW_DEFAULT,
+  fibers: 9,
+  relief: 0.8,
+  weftFill: 0.96,
+  twist: 6,
+  dyeJitter: 0.08,
+  warpColor: WARP_COLOR_SRGB,
+};
+const anim = { autoRotate: false, rotateSpeed: 12 };
 
 let build: BuildResult | null = null;
 const cam: Camera = { cx: 0, cy: 0, scale: 1 };
@@ -65,7 +86,7 @@ function rebuild(refit: boolean): void {
   if (refit) Object.assign(cam, fit());
   dirty = true;
   // Exposed for inspection from the console / automated checks.
-  (window as unknown as { kesi: unknown }).kesi = { build, cam, loom, view };
+  (window as unknown as { kesi: unknown }).kesi = { build, cam, loom, view, silk, anim, renderer, markDirty: () => (dirty = true) };
 }
 
 function resize(): void {
@@ -128,9 +149,37 @@ fView.add(view, 'showSlits').name('标缝 mark slits').onChange(() => (dirty = t
 fView.add(view, 'sourceMix', 0, 1, 0.01).name('画稿 drawing').onChange(() => (dirty = true));
 fView.add({ reset: () => { setCam(fit()); dirty = true; } }, 'reset').name('复位 fit view');
 
-function frame(): void {
+const fLight = gui.addFolder('Light 光');
+const redraw = () => (dirty = true);
+fLight.add(silk, 'mode', ['silk', 'flat']).name('渲染 render').onChange(redraw);
+fLight.add(silk, 'lightAzimuth', 0, 360, 1).name('方位 azimuth').onChange(redraw).listen();
+fLight.add(silk, 'lightElevation', 5, 90, 1).name('高度 elevation').onChange(redraw);
+fLight.add(anim, 'autoRotate').name('自转 auto rotate').onChange(redraw);
+fLight.add(anim, 'rotateSpeed', 1, 90, 1).name('°/s');
+fLight.add(silk, 'lightIntensity', 0, 3, 0.01).name('强度 intensity').onChange(redraw);
+fLight.add(silk, 'ambient', 0, 1, 0.01).name('环境 ambient').onChange(redraw);
+fLight.add(silk, 'sheen', 0, 3, 0.01).name('丝光 sheen').onChange(redraw);
+fLight.add(silk, 'sheenShift', 0, 1, 0.01).name('瓣距 sheen shift').onChange(redraw);
+fLight.add(silk, 'exposure', 0.2, 3, 0.01).name('曝光 exposure').onChange(redraw);
+const fThread = gui.addFolder('Thread 丝线');
+fThread.add(silk, 'picksPerRow', 1, 4, 1).name('每行纬数 picks/row').onChange(redraw);
+fThread.add(silk, 'fibers', 3, 24, 1).name('丝数 filaments').onChange(redraw);
+fThread.add(silk, 'relief', 0.1, 2, 0.01).name('起伏 relief').onChange(redraw);
+fThread.add(silk, 'weftFill', 0.7, 1, 0.01).name('纬满 weft fill').onChange(redraw);
+fThread.add(silk, 'twist', 0, 30, 0.5).name('捻角 twist °').onChange(redraw);
+fThread.add(silk, 'dyeJitter', 0, 0.4, 0.005).name('染色不匀 dye jitter').onChange(redraw);
+fThread.close();
+
+let last = performance.now();
+function frame(now: number): void {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (anim.autoRotate) {
+    silk.lightAzimuth = (silk.lightAzimuth + anim.rotateSpeed * dt) % 360;
+    dirty = true;
+  }
   if (dirty) {
-    renderer.render(cam, view);
+    renderer.render(cam, view, silk);
     dirty = false;
   }
   requestAnimationFrame(frame);
