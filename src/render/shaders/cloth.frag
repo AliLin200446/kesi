@@ -1,6 +1,6 @@
 #version 300 es
 // Cloth renderer. Everything is derived from the Weave State texture:
-//   cell (warp w, row r) -> palette colour, flags, segment, woven
+//   cell (warp w, row r) -> palette colour, flags, segment, cell state
 //   row r is woven as uPicksPerRow picks; pick p goes over warp w when
 //   (w + p) is odd and under it otherwise (plain weave, weft-faced).
 //   At the end of a segment (colour change, selvedge, unwoven neighbour)
@@ -19,7 +19,7 @@ precision highp float;
 precision highp int;
 precision highp usampler2D;
 
-uniform usampler2D uState;   // RGBA8UI: R palette idx, G flags, B segment idx, A woven
+uniform usampler2D uState;   // RGBA8UI: R palette idx, G flags, B segment idx, A cell state (0 unwoven, 1 laid, 2 beaten)
 uniform sampler2D uPalette;  // SRGB8_ALPHA8, 32 x 1
 uniform sampler2D uSource;   // the drawing, top row first
 uniform sampler2D uFarA;     // far-field response (mip chain), see uPass 1
@@ -470,6 +470,10 @@ vec3 farCloth(vec2 cellF, vec2 footprint, bool filtered) {
   vec3 FA = textureLod(uFarA, vec2(0.5), uFarLod).rgb * uFarDecode;
   vec3 FB = textureLod(uFarB, vec2(0.5), uFarLod).rgb * uFarDecode;
   vec3 slitRad = gapShade(GAP_SLIT).B;
+  // Bare warp seen from afar: round warps cover 2·WARP_R of each pitch, open
+  // gap between them. A rough average of the near-field warp shading.
+  vec3 warpRad = uWarpColor * (uLightColor * (uAmbient + 0.6 * max(uLightDir.z, 0.0)) + uBacklight * 0.12 * uBackColor);
+  vec3 bare = mix(gapShade(GAP_OPEN).B, warpRad, 2.0 * WARP_R);
   int n = filtered ? 4 : 1;
   vec3 acc = vec3(0.0);
   for (int j = 0; j < n; j++) {
@@ -480,9 +484,16 @@ vec3 farCloth(vec2 cellF, vec2 footprint, bool filtered) {
       ivec2 c = ivec2(p);
       uvec4 st = texelFetch(uState, c, 0);
       vec3 thread = threadColor(st, c.y);
-      if (uMode == 0) { acc += thread; continue; }
+      // Cell state (CONTRACT §5.1) reaches the far field too: unwoven cells
+      // are bare warp, laid cells are part weft, part warp showing through.
+      if (uMode == 0) {
+        acc += st.a == 0u ? mix(BG, thread, 0.15) : st.a == CELL_LAID ? mix(thread, uWarpColor, 1.0 - LAID_FILL) : thread;
+        continue;
+      }
+      if (st.a == 0u) { acc += bare; continue; }
       float gf = 0.5 * uSlitWidth * (float((st.g & FLAG_SLIT_LEFT) != 0u) + float((st.g & FLAG_SLIT_RIGHT) != 0u));
-      acc += mix(thread * FA + FB, slitRad, gf);
+      vec3 woven = mix(thread * FA + FB, slitRad, gf);
+      acc += st.a == CELL_LAID ? mix(bare, woven, LAID_FILL) : woven;
     }
   }
   return acc / float(n * n);

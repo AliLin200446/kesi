@@ -11,7 +11,7 @@
 | 2026-12-18 | **2.0.0** | 定稿：① 格子状态从 `woven` 0/1 改成枚举 未织 / 已引纬 / 已压实；② 新增织造顺序 `order` 和调度 `Schedule`，织造顺序不再等于行号；③ 边界处理「留缝 / 搭梭」改成按边界指定；④ 统计口径按 SPEC §6.6；⑤ 新增事件 `wait-below`；⑥ 勾线颜色按 Lab L 计算，不再写死 0 号；⑦ 戗新增 `fallback` 输出 | 依据 Ali 的决定和 REGION-SCHEDULING 设计。⑥ 和 ⑦ 来自 Phase 4 的 review |
 | 2026-12-18 | 2.0.1 | ① 代码层面的准绳改为 `src/contracts/`，这份文档只作说明；② 调度在「同一梭子段接着织」之后加「同色优先」；③ slitMinRun 范围 1–3；④ 新增 `previewTechnique` 的实现约定：已实现的规则跑真规则，其余返回占位 | Ali 对 C1–C11 的决定；分区推进设计已确认 |
 | 2026-12-18 | 2.0.2 | ① `src/contracts/index.ts` 建立，类型与本文档逐项对齐；② 色区编号按首格扫描序（row 0 起、从左到右），边界按 (a, b) 排序编号；③ `previewTechnique` 改为接收九宫格卡片 `GridTechnique` 和两色 `[a, b]`，返回 `PreviewResult`（只含格子，不含整套 BuildResult），默认 24×11；④ 新增 `buildFromDrawing` 的 `pending` 输出与 `remapAssignments` | ③ 九宫格只需要格子图，跑整套 plan 浪费且预览格太高放不下；②④ 画稿改动后要让技法跟着色区走（Phase 2 实现时发现） |
-| 2026-12-19 | 2.1.0 | ① `WeaveState.woven` 改为 `cellState`（0 未织 / 1 已引纬 / 2 已压实），主纹理 A 通道写 cellState；② 缝一律按物理缝标记（一行就算），`slitMinRun` 只过滤计数；渲染器删去「闭合边界」分支，只有搭梭会闭合；③ §9 戗参数改为由每条边界的 `bandWidth`、`tooth` 两个用户参数推出（见 §9 新表），`params` 只放专家参数；④ 戗齿和勾线格记录所属边界（owner），齿尖、勾线造成的缝按该边界的留缝 / 搭梭处理；⑤ `buildFromDrawing` 新增 `techKind`（TechLayer R 码）和 `counts`（SPEC §6.6 口径） | ③ SPEC §5.2 要求每格只露一到两个工艺参数（带宽、齿长）；新映射在默认值下与旧表的默认值一致（长短戗 长 6 短 3；凤尾戗 6–30）。木梳戗齿长由 4 改为齿长 3。①②④ 是第 3 阶段的规则实现 |
+| 2026-12-19 | 2.1.0 | ① `WeaveState.woven` 改为 `cellState`（0 未织 / 1 已引纬 / 2 已压实），主纹理 A 通道写 cellState；② 缝一律按物理缝标记（一行就算），`slitMinRun` 只过滤计数；渲染器删去「闭合边界」分支，只有搭梭会闭合；③ §9 戗参数改为由每条边界的 `bandWidth`、`tooth` 两个用户参数推出（见 §9 新表），`params` 只放专家参数；④ 戗齿和勾线格记录所属边界（owner），齿尖、勾线造成的缝按该边界的留缝 / 搭梭处理；⑤ `buildFromDrawing` 新增 `techKind`（TechLayer R 码）和 `counts`（SPEC §6.6 口径） | ③ SPEC §5.2 要求每格只露一到两个工艺参数（带宽、齿长）；新映射在默认值下与旧表的默认值一致（长短戗 长 6 短 3；凤尾戗 6–30）。木梳戗齿长由 4 改为齿长 3。①②④ 是第 3 阶段的规则实现。审查后补：齿按目标段共享（不再抹掉窄色区）；木梳戗齿长不受带宽限制；远景与 flat 模式也读 cellState |
 
 约定：
 - 所有网格都按行存储，**row 0 在最下面**，下标为 `row*warps + warp`。
@@ -292,15 +292,18 @@ export function previewTechnique(
 ): PreviewResult;   // { warps, rows, cellAspect, palette, cells, placeholder }
 ```
 - 织造层内部生成一块小画布：两种颜色，中间是一条斜边加一段曲边，这样台阶缝也能看到。然后对它套用这个技法。
-- 目前跑真规则的：勾（`applyBoundaryOutlines`）、长短戗（`applyQiang` long 模式）。
-- 规则还没实现时，返回平缂的格子，并把 `placeholder` 设为 true，界面要标明这是占位（卡片角标「示意」）。
+- 跑真规则的（与织物同一套代码）：勾（`applyBoundaryOutlines`）、掼（`applyGuan`，颜色取 `guanDefaultColors`）、长短戗 / 木梳戗 / 凤尾戗（`applyBoundaryQiang`）。结、包心戗、虚实戗、合花戗在投稿保底线之后实现，返回 `placeholder: true`，界面标「示意」。
+- 小画布分不出恰好 2 个色区和 1 条边界时（极端尺寸）也返回 placeholder。
 
-## 8.1 画稿到织物（Phase 2）
+## 8.1 画稿到织物（Phase 2–3）
 - `computeRegions(cells, warps, rows) → Regions`：色区按首格扫描序编号；边界一对色区一条，按 (a, b) 排序编号。
-- `buildFromDrawing(drawing, assignments, { slitMinRun }, regions?) → BuildResult & { regions, pending }`：
-  - 已织入：按边界的勾；按边界的留缝 / 搭梭（全局开关 + 单条覆盖）。缝格按**原画稿**两侧色区归属找边界，勾线不改变缝属于哪条边界。
-  - 只记录、第 3 阶段织入：掼、结、六种戗，列在 `pending.regions` / `pending.boundaries`。
-- `remapAssignments(a, before, after) → { assignments, dropped }`：画稿改动后，旧色区映射到与它重叠格数最多的同色新色区，边界跟随两侧色区；对不上的丢弃并计数。
+- `buildFromDrawing(drawing, assignments, { slitMinRun }, regions?) → BuildResult & { regions, pending, techKind, counts }`：
+  - 顺序：掼（按色区）→ 戗（所有边界的齿先收集，再按目标段统一分配，每段至少留 1 格）→ 勾（按边界）。所以优先级 勾 > 戗 > 掼 > 平缂。
+  - 缝：每一行颜色变化都标为物理缝；按格的 owner 找边界——戗齿、勾线格属于产生它的那条边界，其余按原画稿两侧色区。该边界的留缝 / 搭梭（全局开关 + 单条覆盖）决定是否搭梭；搭梭阈值是缝长 ≥ minLength。
+  - `techKind`：每格的 TechLayer R 码（0 平缂 1 勾 2 戗 4 掼）。
+  - `counts`：SPEC §6.6 口径（picks = segments × 2；slits = 长度 ≥ slitMinRun 的缝段；slitCells 全部缝格；longestSlit；joins；colours；各技法格数；qiangFallback；`qiangNoTeeth` = 没有竖直边、戗无处出齿的边界）。
+  - 只记录、未织入：结、包心戗（色区），虚实戗、合花戗（边界），列在 `pending.regions` / `pending.boundaries`。
+- `remapAssignments(a, before, after) → { assignments, dropped }`：画稿改动后，旧色区映射到与它重叠格数最多的同色新色区，边界跟随两侧色区；对不上的丢弃并计数。掼的 `from` 目前只用 `'all'`，不做映射。
 
 ## 9. 戗子类型参数（默认值都是 TODO: verify）
 
@@ -308,7 +311,7 @@ export function previewTechnique(
 
 | 子类型 | 规则 | 由 bandWidth / tooth 推出 | `params`（专家） |
 | --- | --- | --- | --- |
-| changduan 长短戗 | 行按 4 行循环：P→Q 长、Q→P 短、P→Q 短、Q→P 长（P、Q 为边界的 a、b 色区） | 长齿 = bandWidth / 2，短齿 = tooth（≤ 长齿）。默认 12 / 3 → 6 / 3 | — |
+| changduan 长短戗 | 行按 4 行循环：P→Q 长、Q→P 短、P→Q 短、Q→P 长（P、Q 为边界的 a、b 色区）。四行平均下来，P 的占比跨带宽按 1 → ¾ → ½ → ¼ → 0 分级下降，即齿长分布跟着线性混合比走（kesi-reference §6） | 长齿 = bandWidth / 2，短齿 = tooth（≤ 长齿）。默认 12 / 3 → 6 / 3 | — |
 | mushu 木梳戗 | 每 `pitch` 行一齿，从较暗色区伸进较亮色区，齿长相等 | 齿长 = tooth | `pitch`（行），默认 2 |
 | fengwei 凤尾戗 | 楔形笔触：根部跨 `rootRows` 行，中间一行最长，往外按 1 − |dr|/(h+1) 缩短；P→Q、Q→P 交替；每个根位以 `density` 的概率出笔，长度由 hash(seed, 边界, 行) 决定 | 长度 ∈ [2·tooth, 2.5·bandWidth]。默认 → [6, 30] | `rootRows` 默认 3；`density` 默认 0.35 |
 | xushi 虚实戗（P1） | 未实现 | — | — |
@@ -316,6 +319,7 @@ export function previewTechnique(
 
 共同规则：
 - 齿沿纬向（水平），从这一行的边界竖直边出发，颜色取起点一侧在边界处的颜色（已应用掼之后）。
-- 齿不会穿透目标色区：这一行目标色区至少留 1 格。目标只有 1 格宽时这一齿取消，计入 fallback。
-- 只有竖直边出齿；纯水平的边界段没有齿（斜边、曲边的每级台阶都有竖直边）。
+- 齿不会穿透目标色区：同一行、同一段目标色区里，从两端进来的齿（同一条或不同边界）共享这段，至少留 1 格；放不下时按请求长度成比例分。分到 0 格的齿取消，计入 fallback。
+- 只有竖直边出齿；纯水平的边界段没有齿（斜边、曲边的每级台阶都有竖直边）。整条边界都是水平的，九宫格里 戗 卡片不可选，统计里列出（`qiangNoTeeth`）。
+- 长度系数（1/2、2、2.5）在 `craft-constants.ts`。凤尾戗的随机数按两侧颜色而不是边界编号取，改画稿别处时笔触不会重排。
 - Codex 的 `long / short / comb`（`src/weave/qiang.ts`）留给 v1 的图片流程，v2 不再使用。

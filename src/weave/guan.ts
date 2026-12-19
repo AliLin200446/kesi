@@ -89,7 +89,9 @@ export function applyGuan(
   level?: Int8Array,
 ): number {
   if (t.colors.length === 0) return 0;
-  const w = Math.max(0.5, t.stepWidth);
+  // A horizontal edge's nearest cell is 0.5·cellAspect away; a narrower step
+  // would skip level 0 there, so the step is at least that.
+  const w = Math.max(t.stepWidth, 0.5 * cellAspect + 1e-6);
   const d = distanceToBoundaries(reg, warps, rows, cellAspect, region, t.from);
   const last = t.colors.length - 1;
   let changed = 0;

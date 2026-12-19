@@ -173,3 +173,81 @@ describe('priority 勾 > 戗 > 掼', () => {
     expect([...c.state.color].filter((x) => x === 5).length).toBe(1);
   });
 });
+
+describe('戗 review fixes: shared runs, edge cases', () => {
+  const Ldark0 = (c: number) => (c === 1 ? 90 : 20); // colour 1 is the lightest
+
+  it('U shape: teeth from both ends share a row and never erase it', () => {
+    const g = grid('0000000', '0111110', '0111110', '0111110', '0111110');
+    const reg = computeRegions(g.cells, 7, 5);
+    const out = g.cells.slice();
+    const o = applyBoundaryQiang(g.cells, out, reg, 7, 5, Ldark0, 0, { kind: 'qiang', sub: 'changduan', bandWidth: 12, tooth: 3 }, 1);
+    // rows 0 and 2: 0s enter from both ends (6 and 3 asked, room 4 → 2 + 2); rows 1 and 3: the 1s
+    // would enter one-cell runs of 0 → fallback (4 teeth).
+    expect(ascii(out, 7, 5)).toEqual(['0000000', '0111110', '0001000', '0111110', '0001000']);
+    expect(o.fallback).toBe(4);
+    for (let r = 0; r < 4; r++) expect([...out.subarray(r * 7, r * 7 + 7)].includes(1)).toBe(true);
+  });
+
+  it('a thin region between two 戗 boundaries keeps a cell in every row', () => {
+    const d = createDrawing(7, 2);
+    d.cells.set(grid('0011122', '0011122').cells);
+    // palette: 0 and 2 dark, 1 light → both combs point into the 1s
+    d.palette = Uint8Array.of(20, 20, 20, 240, 240, 240, 30, 30, 30);
+    const a = emptyAssignments();
+    a.boundaries.set(0, [{ kind: 'qiang', sub: 'mushu', bandWidth: 6, tooth: 3, params: { pitch: 1 } }]);
+    a.boundaries.set(1, [{ kind: 'qiang', sub: 'mushu', bandWidth: 6, tooth: 3, params: { pitch: 1 } }]);
+    const b = buildFromDrawing(d, a, { slitMinRun: 1 });
+    expect(ascii(b.state.color, 7, 2)).toEqual(['0001222', '0001222']);
+  });
+
+  it('木梳戗 tooth length is the tooth parameter, not capped by the band', () => {
+    const g = grid('0000000000111111111111');
+    const reg = computeRegions(g.cells, 22, 1);
+    const out = g.cells.slice();
+    applyBoundaryQiang(g.cells, out, reg, 22, 1, (c) => (c === 0 ? 20 : 90), 0, { kind: 'qiang', sub: 'mushu', bandWidth: 2, tooth: 8 }, 1);
+    expect(ascii(out, 22, 1)).toEqual(['0000000000000000001111']);
+  });
+
+  it('a purely horizontal boundary gets no teeth, and says so', () => {
+    const d = createDrawing(4, 2);
+    d.cells.set(grid('0000', '1111').cells);
+    const a = emptyAssignments();
+    a.boundaries.set(0, [{ kind: 'qiang', sub: 'changduan', bandWidth: 12, tooth: 3 }]);
+    const b = buildFromDrawing(d, a, { slitMinRun: 1 });
+    expect(b.counts.qiangCells).toBe(0);
+    expect(b.counts.qiangNoTeeth).toEqual([0]);
+  });
+
+  it('凤尾戗: density 0 draws nothing; with rootRows 1 the direction alternates row by row', () => {
+    const wide = grid('0'.repeat(20) + '1'.repeat(20), '0'.repeat(20) + '1'.repeat(20));
+    const rw = computeRegions(wide.cells, 40, 2);
+    const none = wide.cells.slice();
+    applyBoundaryQiang(wide.cells, none, rw, 40, 2, Ldark0, 0, { kind: 'qiang', sub: 'fengwei', bandWidth: 6, tooth: 2, params: { density: 0 } }, 3);
+    expect(none).toEqual(wide.cells);
+    const out = wide.cells.slice();
+    const t = { kind: 'qiang' as const, sub: 'fengwei' as const, bandWidth: 6, tooth: 2, params: { density: 1, rootRows: 1 } };
+    applyBoundaryQiang(wide.cells, out, rw, 40, 2, Ldark0, 0, t, 3);
+    const { min, max } = qiangLengths(t);
+    const row = (r: number) => [...out.subarray(r * 40, r * 40 + 40)];
+    // row 0: P (the 0s) into the 1s; row 1: Q (the 1s) into the 0s
+    const into1 = row(0).slice(20).filter((c) => c === 0).length;
+    const into0 = row(1).slice(0, 20).filter((c) => c === 1).length;
+    expect(row(0).slice(0, 20).every((c) => c === 0)).toBe(true);
+    expect(row(1).slice(20).every((c) => c === 1)).toBe(true);
+    for (const n of [into1, into0]) {
+      expect(n).toBeGreaterThanOrEqual(min);
+      expect(n).toBeLessThanOrEqual(max);
+    }
+  });
+
+  it('长短戗 averaged over its 4-row cycle is a mixing ramp across the band', () => {
+    const g = grid(...Array(4).fill('0'.repeat(10) + '1'.repeat(10)));
+    const reg = computeRegions(g.cells, 20, 4);
+    const out = g.cells.slice();
+    applyBoundaryQiang(g.cells, out, reg, 20, 4, Ldark0, 0, { kind: 'qiang', sub: 'changduan', bandWidth: 12, tooth: 3 }, 1);
+    const shareP = (w: number) => [0, 1, 2, 3].filter((r) => out[r * 20 + w] === 0).length / 4;
+    // warps 1–3 | 4–6 | 7–9 ‖ 10–12 | 13–15 | 16+ (edge between 9 and 10)
+    expect([3, 5, 8, 11, 14, 17].map(shareP)).toEqual([1, 0.75, 0.5, 0.5, 0.25, 0]);
+  });
+});

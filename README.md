@@ -109,7 +109,8 @@ Silk rendering, all from the state texture (`src/render/shaders/cloth.frag`):
   about 2 px.
 - **Warp.** A raw-silk cylinder, matte, lower than the weft crown, so it
   only shows as slivers between picks. Where a cell is unwoven
-  (`woven = 0`) the warp shows at full height, ready for Phase 5.
+  (cell state 0) the warp shows at full height; a laid cell (state 1) has a
+  loose weft with the warp showing between picks.
 - **Normals.** Analytic derivatives of that height field.
 - **Sheen.** Two-lobe Kajiya-Kay with the tangent along the weft, tilted by
   the undulation and by `twist`. The primary lobe is sharp and half-tinted;
@@ -163,7 +164,8 @@ Silk rendering, all from the state texture (`src/render/shaders/cloth.frag`):
   starts after it. Odd picks turn normally with a tight gap.
 - **Backlight (逆光, "held against the light").** Front light dims to 15%
   and a warm light shines from behind. Transmission: open slit 1.0,
-  selvedge or unwoven 1.0, tight boundary 0.22, between picks 0.05. Silk is
+  selvedge or unwoven 1.0, joined boundary (搭梭) 0.22, between picks 0.05. Every
+  other colour boundary is an open slit (v2: one row is enough). Silk is
   translucent (0.16 at its thin edges, falling off with thickness) and
   tinted by the thread; warp transmits 0.18. Slits read as bright incised
   lines ("对光如刻痕"). The far field mixes each slit in by its width, so

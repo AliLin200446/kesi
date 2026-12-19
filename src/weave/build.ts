@@ -99,6 +99,9 @@ export function buildWeave(img: RGBAImage, p: LoomParams): BuildResult {
   const seg = computeSegments(state.color, warps, rows);
   state.segments = seg.segments;
   state.segmentIndex = seg.segmentIndex;
+  // v1 image path (kept for its tests): slit flags still filtered by
+  // slitMinRun as in v1. The app uses buildFromDrawing (assemble.ts), where
+  // every row is a physical slit (CONTRACT 2.1.0).
   const rawSlit = detectSlits(state.color, warps, rows, p.slitMinRun);
   const { slit, join } = applyJoins(rawSlit, warps, rows, {
     mode: p.joinMode,

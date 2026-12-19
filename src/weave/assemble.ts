@@ -13,7 +13,7 @@ import type { BuildResult } from './build';
 import { applyGuan } from './guan';
 import { applyBoundaryOutlines } from './outline-boundary';
 import { applyJoinFlags, applyJoins, applySlitFlags, computeSegments, countMask, detectSlits, planStats } from './plan';
-import { applyBoundaryQiang, type BoundaryQiang } from './qiang-boundary';
+import { placeTeeth, qiangToothRequests, type BoundaryQiang, type ToothRequest } from './qiang-boundary';
 import { boundaryOf, computeRegions } from './regions';
 import { createState, FLAG_TECHNIQUE_MASK, Technique } from './state';
 import { paletteToLab } from './techniques';
@@ -40,6 +40,8 @@ export interface DrawingCounts {
   qiangCells: number;
   qiangFallback: number;
   guanCells: number;
+  /** 戗 boundaries with no vertical edge (teeth run along the weft, so none can leave them). */
+  qiangNoTeeth: number[];
 }
 
 export interface DrawingBuild extends BuildResult {
@@ -89,17 +91,23 @@ export function buildFromDrawing(d: Drawing, a: Assignments, opt: AssembleOption
   const lab = paletteToLab(d.palette);
   const L = (c: number) => lab[c * 3];
   const base = cells.slice();
-  let qiangFallback = 0;
+  const teeth: ToothRequest[] = [];
+  const qiangNoTeeth: number[] = [];
   const outlines = new Map<number, Extract<BoundaryTechnique, { kind: 'outline' }>>();
   for (const [bid, list] of a.boundaries) {
     if (!reg.boundaries[bid]) continue;
     for (const t of list) {
       if (t.kind === 'outline') outlines.set(bid, t);
       else if (WOVEN_QIANG.has(t.sub)) {
-        qiangFallback += applyBoundaryQiang(base, cells, reg, warps, rows, L, bid, t as BoundaryQiang, a.seed, techKind, owner).fallback;
+        const q = qiangToothRequests(reg, warps, rows, L, bid, t as BoundaryQiang, a.seed);
+        teeth.push(...q.requests);
+        if (!q.hasVerticalEdge) qiangNoTeeth.push(bid);
       } else if (!pendingB.includes(bid)) pendingB.push(bid);
     }
   }
+
+  // Teeth from all boundaries share each target run (see qiang-boundary.ts).
+  const qiangFallback = placeTeeth(teeth, base, cells, reg, warps, techKind, owner).fallback;
 
   // 3. 勾 on top.
   const ol = applyBoundaryOutlines(cells, warps, rows, d.palette, reg, outlines);
@@ -193,6 +201,7 @@ export function buildFromDrawing(d: Drawing, a: Assignments, opt: AssembleOption
       qiangCells,
       qiangFallback,
       guanCells,
+      qiangNoTeeth,
     },
   };
 }

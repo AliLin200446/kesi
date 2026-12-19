@@ -133,3 +133,57 @@
   - Should 9 测试：新增 `src/interact/pick.ts`（从 main 抽出的 `pickAt` / `markSelection`）和 `strokeCells`，加 `pick.test.ts` 与 6 个回归测试，共 82 个测试通过。
   - Nit 已改：长短戗 toast 改为「这条边界」；「平纹」→「平缂」；预览用与指派相同的 戗带 / 齿长 默认值；掼 `stepWidth`、结 `bandWidth` 移入 craft-constants 并标 TODO: verify；勾宽改为九宫格里按边界设置（专家面板只留新勾默认宽）；笔径文案写明「1 = 一格，n = 半径 n−1」；CHANGELOG 表格空行、SPEC 的 24×16 已修。
   - Nit 未改（记入第 3 阶段）：跨两条边界的缝按整段长度判阈值；画笔拖动中暂时看不到已织入的勾线；吸管取画稿色而非勾线色。
+
+### [2026-12-19T12:23:20-05:00] review-subagent — REVIEW (Phase 3)
+- Scope：`v2-integration` 上 `git diff 3de159a db70d9f`（Phase 3：掼、长短 / 木梳 / 凤尾戗、短缝修正、cellState、契约 2.1.0）。只读代码、AGENTS.md、SPEC、kesi-reference、CONTRACT 2.1.0、`src/contracts/index.ts` 和测试。运行：`npx tsc --noEmit` 通过；`npx vitest run` 9 文件 94 测试通过；`npm run build` 通过。另在仓库里放了一个临时 vitest 文件测下面的数字，跑完已删除（`git status` 干净）。
+
+1. **越界** — 通过。
+   - 改动都在 Phase 3 范围（weave / render / ui / main / contracts / docs），没有新依赖。kesi-reference 没有改动。
+   - [nit] Phase 3 没有 DONE 条目（Phase 2 的 review 也提过这一点）。Phase 2 DONE 写了「记入第 3 阶段」的三条 nit：跨两条边界的缝按整段长度判阈值、画笔拖动时看不到勾线、吸管取画稿色。这次 diff 都没处理，也没有说明。
+2. **契约一致性** — 有问题。
+   - 通过：`cellState` 的取值（state.ts:72–74）、`packStateTexture` 的 A 通道（build.ts:133）都与 CONTRACT §5.1–5.2 一致；`techKind` 用 TechLayer R 码 0/1/2/4（assemble.ts:23–26）；`counts.picks = segments × 2`，`slits` 按 ≥ slitMinRun 过滤，`slitCells` 不过滤，与 SPEC §6.6、CONTRACT §4.5 一致；缝标记一律按物理缝算（assemble.ts:119 `detectSlits(...,1)`），`slitMinRun` 只用于计数，与 §4.2 和 CHANGELOG ② 一致；管线顺序 掼 → 戗 → 勾 与 SPEC §6.2 一致。
+   - [should] CONTRACT §8 / §8.1 没跟着改，内容已过时。CONTRACT.md:295 仍写「目前跑真规则的：勾、长短戗（`applyQiang` long 模式）」；CONTRACT.md:302 写「只记录、第 3 阶段织入：掼、结、六种戗」；CONTRACT.md:301 写「勾线不改变缝属于哪条边界」，但现在按 owner 归属（assemble.ts:131）。建议：照 preview.ts / assemble.ts 的现状改写，并在 2.1.0 那行补一句。
+   - [should] 长短戗的规则与 kesi-reference 不一致。kesi-reference.md:115 的模型是「齿长分布由混合比决定」，现在的实现是固定的 4 行循环（qiang-boundary.ts:124–128），带宽只决定长齿长度，没有混合比。CONTRACT §9 写了新规则，但没有说它取代了参考文档里的模型，也没有用户同意的记录（AGENTS.md「工艺事实」）。建议：在 DONE 或 CHANGELOG 里写明这是 Ali 同意的简化，或者请 Ali 决定是否更新 kesi-reference §6。
+   - [should] 木梳戗的齿长会被带宽截短，界面文案却说「带宽不用」。qiang-boundary.ts:132 用 `L.short = min(round(band/2), tooth)`（:40），CONTRACT §9 写「齿长 = tooth」，technique-grid.ts:71 写「齿长相等；带宽不用」。实测：带宽 2、齿长 8 → 每齿只有 1 格（`00000000000111111111`）。用户拖动齿长滑块，木梳戗毫无变化。建议：木梳戗直接用 `round(tooth)`；或者改契约和文案。长短戗在 tooth > band/2 时也会这样截短，§9 写了「≤ 长齿」，但滑块上看不出来。
+   - [nit] README.md:112「`woven = 0`」、README.md:166「tight boundary 0.22」、cloth.frag:3 / :22「A woven」都还是旧说法。CONTRACT §5.2 规定 G 的 bit 0–1 写 0，但 assemble.ts:113 仍把 `Technique.Outline` 写进这两位（Phase 2 就有，不是这次引入的）。
+3. **边界情况** — 有问题。
+   - [blocker] 同一行里目标色区两边都有齿时，齿会把目标色区整段吃掉，违反 CONTRACT §9「这一行目标色区至少留 1 格」，也违反 qiang-boundary.ts 文件头的注释。qiang-boundary.ts:101–105 只按**单条**边的游程限制齿长，同一行里另一条边（同一条边界，或者另一条有戗的边界）从对面伸进来的齿不算在内。实测：被地色 0 包住的 1 号色区（U 形，每行 `0111110`），长短戗用默认带宽 12、齿长 3：k=0、k=2 两行变成 `0000000`，1 号色区在这些行里整段消失，`fallback` 却不计数（只计了反方向的 4 次）。任何被同一种颜色包围的色区都有这种情况：它的上下尖端、宽度 ≤ 2×长齿（默认 12 经）的行，以及细茎、细线（3 经宽的茎每隔一行就被抹掉，看起来变成虚线），这些都是在改用户画的形状。两条戗边界夹着一个细色区，相位对上时也一样。建议：先按行收集所有将要伸进同一段目标游程的齿，再按游程长度一起分配（例如两侧合计 ≤ run − 1，不够就按比例缩短，或者取消短的那侧并计 fallback）；补 U 形和细茎的手算测试。
+   - [should] 纯水平的边界加戗是静默的空操作。qiang-boundary.ts:83 只从 `vEdges` 出齿。实测：上下两条色带之间的边界设长短戗，`qiangCells 0`、`qiangFallback 0`、`pending` 为空，卡片显示已应用，也没有 toast。这算「没织却装作织了」。上下色带之间正是常见的过渡场景。建议：边界只有 hEdges（或者齿数为 0）时给出提示，并且在计数里反映出来（例如 fallback 或单独计一项）；CONTRACT §9 已写明「纯水平段没有齿」，界面也要说出来。
+   - [nit] 掼的最外一级可能在水平边界上被跳过。guan.ts:92 / :99：紧挨水平边界那一行的 d = 0.5·cellAspect ≈ 0.81；stepWidth < 0.81 时 `floor(d/w) ≥ 1`。实测 stepWidth 0.5 → 第 0 级颜色根本不出现（`4444` 紧贴边界）。默认 2 没有问题，界面也不能改 stepWidth（专家面板里没有 stepWidth / bias，C2 要求放在专家模式，这一条可以记入以后的阶段）。
+   - [nit] `guan.from` 是边界 id 列表时，remapAssignments（assemble.ts:214–259）不会重映射它，画稿改动以后掼会从错的边界量距离，或者整块变成最内一级。界面目前只给 `'all'`，所以还不会触发。
+   - [nit] 凤尾戗的 hash 用了边界 id（qiang-boundary.ts:139–140），而边界 id 在画稿任何地方改动后都会重新编号，所以画别处一笔，这条边界上的笔触也会整体重排。建议用边界上第一条边的格子下标之类稳定的键。
+   - [nit] 进度滑块：uploadDraftCells（main.ts:191–198）不带进度，绘制时会退回成品；重建后 `progressOut` 的文字不会更新（main.ts:159）。technique-grid 的 `armed` 级在换选区以后不会复位。
+   - 性能（480×300 示范云，12 色区 / 13 边界，所有大色区都设 5 级掼，每条边界轮流设三种戗、一半加勾、一条搭梭覆盖）：`buildFromDrawing` 稳定在 61–62 ms（首次 96 ms），不加技法 21 ms；整幅一个色区做 5 级掼 60 ms。可以接受。掼对每个色区都扫一遍整幅（guan.ts:45–52、assemble.ts:83），复杂度是 O(格数 × 掼色区数)，色区多时要留意。
+   - 通过：MinHeap 的 push / pop（含只剩一个元素时）正确；Dijkstra 用的是懒删除，`v > d[i]` 时跳过；种子取水平半步 0.5 和竖直半步 0.5·aspect 中较小的；`from` 过滤只认跨选定边界的那个邻区（一对色区一条边界，所以没问题）；没有选定边界的色区取最内一级。戗齿的方向判断（`srcLeft`、`from`、`dir`）、游程计数、`n = min(len, run−1)` 在单条边上都对；`base` 是戗之前的网格，所以齿不会连锁。hash01 是确定性的。
+4. **禁止伪造** — 有问题。
+   - 通过：掼、戗、勾都只改格子颜色，分段和缝从改完色的网格重新推出；齿尖缝、掼级交界缝都真实地出现在 slit 里；渲染器删掉了「闭合边界」分支，现在只有搭梭会闭合（cloth.frag:424、:436）；没实现的四种（结、包心戗、虚实戗、合花戗）进 `pending`，toast 写的是「在投稿保底线之后实现」，预览是占位并标「示意」。LAID 的 `LAID_FILL 0.55` 注明是视觉选择。
+   - [should] 远景和平面模式不看 cellState，进度预览在适配视图下等于没有。cloth.frag:478–486 的 `farCloth` 对每格都按织好的纬线着色（`thread * FA + FB`），不读 `st.a`；`uMode == 0` 也一样（:483）。480 经适配到屏幕时每经约 2–3 px，`t = smoothstep(1.5, 5, …)` 很小，画面约 90% 来自远景。失败场景：拖动「织造进度」滑块到一半，上半幅仍显示成彩色的成品布，只有放大后才看得到经线。这是不从织造状态推出的画面。建议：`farCloth` 里 `st.a == 0` 时取经线 / 背景色，LAID 时降低覆盖率。第 4 阶段的分区动画也要靠这一点。
+   - [nit] SPEC §6.8 要求「对照模式」里戗区标注 dithering。应用里没有对照模式，文案只是织造面板上的一段静态说明（main.ts 的 `.slit-note`），没有标在戗区上。验收时请 Ali 确认这样算不算「对照文案同步」。
+5. **常量出处** — 基本通过。
+   - 通过：`SLIT_MIN_RUN_DEFAULT` 改为 1，写了出处（V7、47%）；`MUSHU_PITCH_DEFAULT`、`FENGWEI_*` 都标了 TODO: verify；`GUAN_LEVELS_DEFAULT` 写明是设计选择。
+   - [nit] §9 的换算系数（长齿 = band/2，凤尾 [2·tooth, 2.5·band]）直接写在 qiang-boundary.ts:38–42，没有放进 craft-constants.ts（AGENTS.md 第 5 条）。technique-grid.ts:71 把「每 2 行」写死在文案里，没有引用 `MUSHU_PITCH_DEFAULT`。
+6. **测试与构建** — 通过（另有问题）。
+   - 手算核对过：掼的距离（`.5 … 5.5`，竖直方向 aspect 2 → `1 3 5`）、分级 `0778899`、`from:[1]` → `0872`、灰阶默认色（L* 25.3 / 50.4 / 75.2 → `[1,3,4]`、`[1,2,3,4]`）、长短戗 4 行的格子和 `cells 10`、木梳戗、1 格目标 fallback、台阶缝 3 格 3 条、搭梭覆盖落在齿尖 gap 7、优先级 `00000044`，期望值都是对的，不只是照抄代码输出。
+   - [should] 凤尾戗没有手算的期望值（phase3.test.ts 只断言「两次一样」和中行 / 边行长度的比例），P→Q / Q→P 交替和 density 跳过都没测；「戗把长缝拆成短缝」只用了不等式；没有同一行多条边、细色区的测试（这正是上面那个 blocker 漏掉的原因）。SPEC §6.2 要求每种技法都有手算的小网格。建议：固定 seed，写出凤尾戗一个笔触的完整格子；补 U 形 / 细茎 / 两条戗边界夹细色区的测试。
+   - [nit] v1 的 `buildWeave`（build.ts:102）仍然用 `slitMinRun` 过滤缝**标记**，与 CONTRACT 2.1.0 ② 不一致。目前只有测试在用它。
+
+**Blockers to fix before merge**
+1. qiang-boundary.ts:91–117 — 同一行里多条边的齿会把目标色区整段覆盖，违反 CONTRACT §9「至少留 1 格」，被包围的色区和细茎在交替行里被抹掉（第 3 项）。
+
+**Strongly recommended in the same pass (should)**：CONTRACT §8 / §8.1 过时；长短戗模型与 kesi-reference 不一致，要有用户同意的记录；木梳戗齿长被带宽截短，与契约和文案不符；纯水平边界加戗是静默空操作；远景 / 平面模式不看 cellState，进度预览在适配视图下看不出来；凤尾戗和多边 / 细色区的手算测试。
+
+## DONE (Phase 3, after REVIEW) — Claude, 2026-12-19
+
+Blocker
+- 戗 erased narrow regions: teeth are now requested by every 戗 boundary first (`qiangToothRequests`), then placed together (`placeTeeth`). Teeth entering one run of a region in one row (from either end, same or different boundary) share it and leave ≥ 1 cell; over-asks split in proportion to the requested lengths. Tests: U shape (`0111110` rows → `0001000`, fallback 4), thin region between two 戗 boundaries (`0011122` → `0001222`).
+
+Should
+1. CONTRACT §8 / §8.1 rewritten (real-rule previews, pipeline order, owner-based slits, techKind / counts, pending list).
+2. 长短戗 vs kesi-reference "齿长分布由混合比决定": the 4-row cycle is documented as a 4-level threshold of a linear mix (P share 1 → ¾ → ½ → ¼ → 0 across the band), and a test pins that ramp. **Ali to confirm** this reading is acceptable; otherwise the cycle becomes an explicit mixing-ratio dither in Phase 4.
+3. 木梳戗 tooth = `tooth`, no band cap (test: band 2, tooth 8 → 8 cells).
+4. Horizontal-only boundary: the grid disables 戗 cards with a tooltip; `counts.qiangNoTeeth` lists such boundaries and the HUD shows it (test).
+5. Far field and flat mode read cell state: unwoven = bare warp (average of warp + open gap), laid = mix by LAID_FILL. Checked at the fitted view: rows above the fell show as warp (shot 4-progress-fitted.jpg). getError 0.
+6. Tests added for 凤尾戗 (density 0 → nothing; rootRows 1 alternates P→Q / Q→P, lengths in [min, max]), multi-edge rows, thin regions. 100 tests pass.
+
+Nits fixed: 掼 step clamped to ≥ 0.5·cellAspect and exposed in expert (C2); 凤尾戗 hash keyed by the two colours, not boundary id; armed 掼 level resets on selection change; progress label refreshed after rebuild; README / shader / build.ts wording; §9 factors moved to craft-constants.ts; mushu help reads MUSHU_PITCH_DEFAULT.
+Nits left: `uploadDraftCells` ignores progress (draw stage only; progress lives in weave); `guan.from` remap (UI only uses 'all', documented in §8.1); compare mode does not exist yet — the dithering copy is a weave-panel note; a label on 戗 areas comes with the compare mode (Phase 5 outputs). Phase 2's deferred nits (cross-boundary slit threshold → solved by owner; outline hidden while painting; eyedropper reads drawing colour) remain as they were — the last two are intended draw-stage behaviour.

@@ -130,3 +130,9 @@ export const MUSHU_PITCH_DEFAULT = 2;
 export const FENGWEI_ROOT_ROWS_DEFAULT = 3;
 /** 凤尾戗: chance that a root position starts a stroke. TODO: verify (estimated from V5's stroke spacing). */
 export const FENGWEI_DENSITY_DEFAULT = 0.35;
+/** 长短戗 long tooth = this × band width (short tooth = tooth length). TODO: verify (CONTRACT §9; teeth reach half the band each way). */
+export const QIANG_LONG_PER_BAND = 0.5;
+/** 凤尾戗 shortest stroke = this × tooth length. TODO: verify (chosen so the default 3 gives CONTRACT §9's old default 6). */
+export const FENGWEI_MIN_PER_TOOTH = 2;
+/** 凤尾戗 longest stroke = this × band width. TODO: verify (chosen so the default 12 gives CONTRACT §9's old default 30). */
+export const FENGWEI_MAX_PER_BAND = 2.5;

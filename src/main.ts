@@ -49,6 +49,7 @@ const expert = {
   joinInterval: JOIN_INTERVAL_DEFAULT,
   joinMinLength: 0, // 0 = join every slit; > 0 = only slits at least this many rows long (CONTRACT §3.3)
   outlineWidth: OUTLINE_WIDTH_DEFAULT as 1 | 2, // for newly applied outlines
+  guanStep: GUAN_STEP_WIDTH_DEFAULT, // 掼 warp pitches per level, all 掼 regions (expert, C2)
   warps: 240,
   rows: 150,
   imageColours: MAX_PALETTE_SIZE,
@@ -158,6 +159,7 @@ function rebuild(refit: boolean): boolean {
   build = b;
   if (progressRow >= 0) progressRow = Math.min(progressRow, b.state.rows - 1);
   uploadWithProgress();
+  if (progressRow >= 0) progressOut.textContent = `${progressRow} / ${b.state.rows}`;
   renderer.uploadSource(drawingImage(drawing));
   renderStats(b, expert.slitMinRun);
   uploadHilite();
@@ -320,7 +322,7 @@ function onCard(card: CardDef): void {
     const dark = darkestIndex(lab());
     let t: RegionTechnique | null = null;
     if (!active) {
-      if (card.key === 'guan') t = { kind: 'guan', colors: guanDefaultColors(lab(), nb, r.color, GUAN_LEVELS_DEFAULT), stepWidth: GUAN_STEP_WIDTH_DEFAULT, from: 'all', bias: [0, 0] };
+      if (card.key === 'guan') t = { kind: 'guan', colors: guanDefaultColors(lab(), nb, r.color, GUAN_LEVELS_DEFAULT), stepWidth: expert.guanStep, from: 'all', bias: [0, 0] };
       else if (card.key === 'jie') t = { kind: 'jie', color: dark, bandWidth: JIE_BAND_WIDTH_DEFAULT };
       else if (card.key === 'baoxin') t = { kind: 'qiang', sub: 'baoxin', edgeColor: nb, coreColor: r.color, depth: QIANG_BAND_WIDTH_DEFAULT, tooth: QIANG_TOOTH_LENGTH_DEFAULT };
     }
@@ -350,6 +352,7 @@ function updateGrid(): void {
     qiang: selection?.kind === 'boundary'
       ? ((assignments.boundaries.get(selection.id) ?? []).find((t) => t.kind === 'qiang') as { sub: string; bandWidth: number; tooth: number } | undefined) ?? null
       : null,
+    horizontalOnly: selection?.kind === 'boundary' && regions.boundaries[selection.id].vEdges.length === 0,
     guan: (() => {
       const t = selection?.kind === 'region' ? assignments.regions.get(selection.id) : undefined;
       return t?.kind === 'guan' ? t.colors : null;
@@ -709,6 +712,10 @@ fEdge.add(expert, 'joinMinLength', 0, 80, 1).name('只搭长缝 ≥ rows (0 = al
 const fTech = gui.addFolder('技法 techniques');
 // Default for newly applied outlines; each boundary's own width is on the 九宫格 panel.
 fTech.add(expert, 'outlineWidth', { '1': 1, '2': 2 }).name('新勾默认宽 new outline width');
+fTech.add(expert, 'guanStep', 1, 8, 0.5).name('掼每级宽 guan step (warps)').onChange(() => {
+  for (const [k, t] of assignments.regions) if (t.kind === 'guan') assignments.regions.set(k, { ...t, stepWidth: expert.guanStep });
+  later();
+});
 const fCanvas = gui.addFolder('画布 canvas');
 fCanvas.add(expert, 'warps', 40, MAX_WARPS, 1).name('经数 warps (new / import)');
 fCanvas.add(expert, 'rows', 20, MAX_ROWS, 1).name('纬数 rows (new)');

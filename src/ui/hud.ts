@@ -23,6 +23,7 @@ export function renderStats(b: DrawingBuild, slitMinRun: number): void {
     `<span class="zh">缝</span> slits <b>${c.slits}</b>${slitMinRun > 1 ? ` (≥ ${slitMinRun} rows)` : ''}   cells <b>${c.slitCells}</b>   longest <b>${c.longestSlit}</b> rows`,
     c.joins ? `<span class="zh">搭梭</span> joins <b>${c.joins}</b>` : '',
     tech.length ? `${tech.join('   ')}  cells` : '',
+    c.qiangNoTeeth.length ? `<span class="zh">戗</span> ${c.qiangNoTeeth.length} horizontal boundary(ies): no vertical edge for teeth` : '',
     pending ? `<span class="zh">待织</span> ${pending} technique(s) recorded, not woven yet` : '',
     `   build ${Object.entries(b.timings).map(([k, v]) => `${k} ${v.toFixed(0)}ms`).join(' · ')}`,
   ].filter(Boolean).join('\n');

@@ -6,6 +6,7 @@
  */
 import type { GridTechnique, QiangSub } from '../contracts';
 import type { Selection } from '../interact/pick';
+import { MUSHU_PITCH_DEFAULT } from '../weave/craft-constants';
 import { previewTechnique } from '../weave/preview';
 
 export type { Selection };
@@ -64,11 +65,13 @@ export interface GridView {
   qiang: { sub: string; bandWidth: number; tooth: number } | null;
   /** The selected region's 掼 colours (outside → inside), if any. */
   guan: number[] | null;
+  /** The selected boundary has no vertical edge: 戗 teeth (along the weft) cannot leave it. */
+  horizontalOnly: boolean;
 }
 
 const QIANG_HELP: Record<string, string> = {
   changduan: '长齿 = 带宽 ÷ 2，短齿 = 齿长 · long = band ÷ 2, short = tooth',
-  mushu: '每 2 行一齿，齿长相等；带宽不用 · a tooth every 2 rows; band unused',
+  mushu: `每 ${MUSHU_PITCH_DEFAULT} 行一齿，齿长相等；带宽不用 · a tooth every ${MUSHU_PITCH_DEFAULT} rows; band unused`,
   fengwei: '笔触长 2×齿长 到 2.5×带宽 · strokes 2×tooth to 2.5×band long',
 };
 
@@ -87,6 +90,7 @@ export class TechniqueGrid {
   private qRow!: HTMLElement;
   private gRow!: HTMLElement;
   private armed = 0;
+  private lastSel = '';
 
   constructor(host: HTMLElement, private hooks: GridHooks) {
     this.el = document.createElement('section');
@@ -157,6 +161,11 @@ export class TechniqueGrid {
 
   update(v: GridView): void {
     const s = v.selection;
+    const selKey = s ? `${s.kind}:${s.id}` : '';
+    if (selKey !== this.lastSel) {
+      this.armed = 0;
+      this.lastSel = selKey;
+    }
     this.sel.innerHTML = s
       ? `<span>${v.label}</span><button class="x" title="Esc">×</button>`
       : '<span class="dim">未选择 nothing selected</span>';
@@ -172,10 +181,11 @@ export class TechniqueGrid {
         el.classList.toggle('placeholder', p.placeholder);
         el.dataset.badge = p.placeholder ? '示意' : '';
       }
-      const applicable = !!s && s.kind === def.target;
+      const noTeeth = v.horizontalOnly && def.tech.kind === 'qiang';
+      const applicable = !!s && s.kind === def.target && !noTeeth;
       el.disabled = !applicable;
       el.classList.toggle('on', v.active.has(def.key));
-      el.title = applicable ? '' : def.target === 'region' ? '选择一块色区 · select a region' : '选择一条边界 · select a boundary';
+      el.title = applicable ? '' : noTeeth ? '这条边界是水平的：戗齿沿纬向，无处出齿 · horizontal boundary: 戗 teeth run along the weft and cannot leave it' : def.target === 'region' ? '选择一块色区 · select a region' : '选择一条边界 · select a boundary';
     }
     this.widthRow.style.display = v.outlineWidth ? '' : 'none';
     this.qRow.style.display = v.qiang && QIANG_HELP[v.qiang.sub] ? '' : 'none';
