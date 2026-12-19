@@ -1,49 +1,62 @@
+/**
+ * KESI v2 shell: ① 画 draw → ② 技 techniques (九宫格) → ③ 织 weave.
+ * Everything on screen is derived from the Drawing + Assignments through
+ * buildFromDrawing (weave/assemble.ts); the UI only edits those two.
+ */
 import GUI from 'lil-gui';
-import { Renderer, type SilkParams, type ViewOptions } from './render/renderer';
+import type { Assignments, BoundaryTechnique, Drawing, Regions, RegionTechnique } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
-import { buildWeave, packStateTexture, type BuildResult, type LoomParams } from './weave/build';
-import { makeTestPattern } from './weave/test-pattern';
+import { attachImageDrop, pickImage } from './interact/image-input';
+import { Renderer, type SilkParams, type ViewOptions } from './render/renderer';
+import { DrawPanel, type DrawUI } from './ui/draw-panel';
+import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
+import { CARDS, TechniqueGrid, type CardDef, type Selection } from './ui/technique-grid';
+import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild } from './weave/assemble';
+import { packStateTexture } from './weave/build';
 import {
-  DEFAULT_WARPS,
-  MAX_WARPS,
-  PALETTE_SIZE_DEFAULT,
-  PALETTE_SIZE_RANGE,
-  ROW_RATIO_DEFAULT,
-  ROW_RATIO_RANGE,
-  SLIT_MIN_RUN_DEFAULT,
-  PICKS_PER_ROW_DEFAULT,
-  WARP_COLOR_SRGB,
-  SLIT_WIDTH_DEFAULT,
   JOIN_INTERVAL_DEFAULT,
-  MAX_SLIT_LENGTH_DEFAULT,
+  MAX_PALETTE_SIZE,
+  MAX_ROWS,
+  MAX_WARPS,
+  OUTLINE_WIDTH_DEFAULT,
+  PICKS_PER_ROW_DEFAULT,
+  QIANG_BAND_WIDTH_DEFAULT,
+  QIANG_TOOTH_LENGTH_DEFAULT,
+  ROW_RATIO_DEFAULT,
+  SLIT_MIN_RUN_DEFAULT,
+  SLIT_WIDTH_DEFAULT,
+  WARP_COLOR_SRGB,
 } from './weave/craft-constants';
-import { renderHover, renderPalette, renderStats, setSourceName, toast } from './ui/hud';
-import { attachImageDrop, loadFile, pickImage } from './interact/image-input';
-import { OUTLINE_DEFAULTS, QIANG_DEFAULTS } from './weave/techniques';
-import type { RGBAImage } from './weave/resample';
+import { createDrawing, demoCloud, drawingFromImage, floodFill, paintDisc } from './weave/drawing';
+import { computeRegions } from './weave/regions';
+import { gridSize, type RGBAImage } from './weave/resample';
+import { darkestIndex, paletteToLab } from './weave/techniques';
+
+type Stage = 'draw' | 'tech' | 'weave';
 
 const canvas = document.getElementById('fabric') as HTMLCanvasElement;
 const renderer = new Renderer(canvas);
 
-const testPattern = makeTestPattern();
-let source: RGBAImage = testPattern;
-renderer.uploadSource(source);
-setSourceName('test pattern (procedural)');
-
-const loom: LoomParams = {
-  warps: DEFAULT_WARPS,
-  rowRatio: ROW_RATIO_DEFAULT,
-  paletteSize: PALETTE_SIZE_DEFAULT,
+// ---- Model ----
+const expert = {
   slitMinRun: SLIT_MIN_RUN_DEFAULT,
-  seed: 1,
-  joinMode: 'off',
   joinInterval: JOIN_INTERVAL_DEFAULT,
-  maxSlitLength: MAX_SLIT_LENGTH_DEFAULT,
-  qiang: { ...QIANG_DEFAULTS },
-  outline: { ...OUTLINE_DEFAULTS },
+  joinMinLength: 0, // 0 = join every slit; > 0 = only slits longer than this
+  outlineWidth: OUTLINE_WIDTH_DEFAULT as 1 | 2,
+  warps: 240,
+  rows: 150,
+  imageColours: MAX_PALETTE_SIZE,
+  seed: 1,
 };
-const view: ViewOptions = { showGrid: false, showSlits: false, sourceMix: 0, hoverRow: -1 };
+let stage: Stage = 'draw';
+let drawing: Drawing = demoCloud(expert.warps, expert.rows);
+let regions: Regions = computeRegions(drawing.cells, drawing.warps, drawing.rows);
+let assignments: Assignments = emptyAssignments();
+let build: DrawingBuild | null = null;
+let selection: Selection = null;
+let hover: Selection = null;
 
+const view: ViewOptions = { showGrid: false, showSlits: false, sourceMix: 0, hoverRow: -1 };
 const silk: SilkParams = {
   mode: 'silk',
   lightAzimuth: 62,
@@ -65,56 +78,638 @@ const silk: SilkParams = {
   backIntensity: 2.2,
   flipTheta: 0,
 };
-// Targets that the animated values ease towards.
 const toggles = { backlit: false, flipped: false };
 const anim = { autoRotate: false, rotateSpeed: 12 };
+const draw: DrawUI = { tool: 'brush', brush: 2, color: 1 };
 
-let build: BuildResult | null = null;
 const cam: Camera = { cx: 0, cy: 0, scale: 1 };
 let dirty = true;
 
-const extent = () =>
-  build ? { width: build.state.warps, height: build.state.rows * build.state.cellAspect } : { width: 1, height: 1 };
+// ---- Undo: whole-drawing snapshots (cells are small: ≤ 480×300 bytes) ----
+type Snap = { d: Drawing; a: Assignments; r: Regions };
+const undoStack: Snap[] = [];
+const redoStack: Snap[] = [];
+const UNDO_MAX = 60;
+const cloneDrawing = (d: Drawing): Drawing => ({ ...d, palette: d.palette.slice(), cells: d.cells.slice(), source: d.source });
+const cloneAssign = (a: Assignments): Assignments => ({ ...a, regions: new Map(a.regions), boundaries: new Map(a.boundaries), edges: new Map(a.edges) });
+const snap = (): Snap => ({ d: cloneDrawing(drawing), a: cloneAssign(assignments), r: regions });
+function pushUndo(s: Snap = snap()): void {
+  undoStack.push(s);
+  if (undoStack.length > UNDO_MAX) undoStack.shift();
+  redoStack.length = 0;
+  drawPanel.setHistory(true, false);
+}
+function restore(s: Snap): void {
+  drawing = s.d;
+  assignments = s.a;
+  regions = s.r;
+  selection = hover = null;
+  drawPanel.setPalette(drawing.palette);
+  rebuild(false);
+}
+function undo(): void {
+  const s = undoStack.pop();
+  if (!s) return;
+  redoStack.push(snap());
+  restore(s);
+  drawPanel.setHistory(undoStack.length > 0, true);
+}
+function redo(): void {
+  const s = redoStack.pop();
+  if (!s) return;
+  undoStack.push(snap());
+  restore(s);
+  drawPanel.setHistory(true, redoStack.length > 0);
+}
+
+// ---- Layout / camera ----
+const extent = () => ({ width: drawing.warps, height: drawing.rows * drawing.cellAspect });
 const fit = () => {
-  // Keep the cloth clear of the HUD (top-left) and the panel (top-right):
-  // try the HUD beside the cloth and the HUD above it, keep the bigger one.
   const d = window.devicePixelRatio || 1;
   const narrow = canvas.clientWidth < 760;
-  const layouts = narrow
-    ? [{ left: 12, right: 12, top: 240, bottom: 100 }]
-    : [
-        { left: 330, right: 290, top: 40, bottom: 90 },
-        { left: 24, right: 290, top: 250, bottom: 90 },
-      ];
-  let best = fitCamera(extent(), canvas.width, canvas.height);
-  best.scale = 0;
-  for (const l of layouts) {
-    const c = fitCamera(extent(), canvas.width, canvas.height, {
-      left: l.left * d, right: l.right * d, top: l.top * d, bottom: l.bottom * d,
-    });
-    if (c.scale > best.scale) best = c;
-  }
-  return best;
+  const l = narrow
+    ? { left: 12, right: 12, top: 64, bottom: canvas.clientHeight * 0.46 + 12 }
+    : { left: stage === 'weave' ? 250 : 330, right: 250, top: 70, bottom: 40 };
+  return fitCamera(extent(), canvas.width, canvas.height, {
+    left: l.left * d, right: l.right * d, top: l.top * d, bottom: l.bottom * d,
+  });
 };
 
+// ---- Build ----
 function rebuild(refit: boolean): boolean {
+  let b: DrawingBuild;
   try {
-    build = buildWeave(source, loom);
+    b = buildFromDrawing(drawing, assignments, { slitMinRun: expert.slitMinRun }, regions);
   } catch (err) {
-    // Keep the last good cloth on screen; say why this one failed.
     toast(`Weave failed: ${(err as Error).message}`);
     return false;
   }
-  renderer.uploadState(build.state, packStateTexture(build.state));
-  renderStats(build);
-  renderPalette(build);
+  build = b;
+  renderer.uploadState(b.state, packStateTexture(b.state));
+  renderer.uploadSource(drawingImage(drawing));
+  renderStats(b);
+  uploadHilite();
+  updateGrid();
   if (refit) Object.assign(cam, fit());
   dirty = true;
-  // Exposed for inspection from the console / automated checks.
-  (window as unknown as { kesi: unknown }).kesi = { build, cam, loom, view, silk, anim, toggles, rebuild, renderer, useImage, loadBlob, markDirty: () => (dirty = true) };
+  (window as unknown as { kesi: unknown }).kesi = {
+    build, drawing, regions, assignments, cam, view, silk, anim, toggles, expert, renderer,
+    rebuild, setStage, useImage, select: (s: Selection) => { selection = s; uploadHilite(); updateGrid(); dirty = true; },
+    applyCard: (key: string) => onCard(CARDS.find((c) => c.key === key)!), markDirty: () => (dirty = true),
+  };
   return true;
 }
 
+/** The drawing as an image (top row first) for the 画稿 overlay. */
+function drawingImage(d: Drawing): RGBAImage {
+  const data = new Uint8ClampedArray(d.warps * d.rows * 4);
+  for (let r = 0; r < d.rows; r++)
+    for (let w = 0; w < d.warps; w++) {
+      const c = d.cells[r * d.warps + w] * 3;
+      const o = ((d.rows - 1 - r) * d.warps + w) * 4;
+      data[o] = d.palette[c];
+      data[o + 1] = d.palette[c + 1];
+      data[o + 2] = d.palette[c + 2];
+      data[o + 3] = 255;
+    }
+  return { width: d.warps, height: d.rows, data };
+}
+
+/** While a stroke is in progress: show the raw cells without rebuilding. */
+function uploadDraftCells(): void {
+  if (!build) return;
+  const s = build.state;
+  if (s.warps !== drawing.warps || s.rows !== drawing.rows) return;
+  const packed = packStateTexture(s);
+  for (let i = 0; i < drawing.cells.length; i++) packed[i * 4] = drawing.cells[i];
+  renderer.uploadState({ ...s, palette: drawing.palette, paletteSize: drawing.palette.length / 3 }, packed);
+  dirty = true;
+}
+
+/** Commit a drawing edit: regions, keep assignments on their regions, rebuild. */
+function commitDrawing(refit = false): void {
+  const next = computeRegions(drawing.cells, drawing.warps, drawing.rows);
+  const before = regions;
+  regions = next;
+  if (assignments.regions.size + assignments.boundaries.size + assignments.edges.size > 0) {
+    const m = remapAssignments(assignments, before, next);
+    assignments = m.assignments;
+    if (m.dropped) toast(`${m.dropped} 处技法随色区消失 · ${m.dropped} technique(s) removed with their region`);
+  }
+  selection = hover = null;
+  rebuild(refit);
+}
+
+function replaceDrawing(d: Drawing, name: string): void {
+  pushUndo();
+  drawing = d;
+  regions = computeRegions(d.cells, d.warps, d.rows);
+  assignments = emptyAssignments(assignments.defaultEdge);
+  selection = hover = null;
+  draw.color = Math.min(draw.color, d.palette.length / 3 - 1);
+  drawPanel.setPalette(d.palette);
+  setSourceName(name);
+  rebuild(true);
+}
+
+// ---- Hit testing ----
+function cellAt(e: PointerEvent | MouseEvent): { w: number; r: number; fx: number; fy: number } | null {
+  const dpr = window.devicePixelRatio || 1;
+  const [x, y] = screenToCloth(cam, e.offsetX * dpr, e.offsetY * dpr, canvas.width, canvas.height);
+  const yr = y / drawing.cellAspect;
+  const w = Math.floor(x);
+  const r = Math.floor(yr);
+  if (w < 0 || r < 0 || w >= drawing.warps || r >= drawing.rows) return null;
+  return { w, r, fx: x - w, fy: yr - r };
+}
+
+/** Region under the pointer, or a boundary when the pointer is near a cell edge between regions. */
+function pick(e: PointerEvent | MouseEvent): Selection {
+  const c = cellAt(e);
+  if (!c) return null;
+  const W = drawing.warps;
+  const i = c.r * W + c.w;
+  const id = regions.regionId[i];
+  const EDGE = 0.34; // fraction of a cell that counts as "on the edge"
+  const cand: [number, number][] = [];
+  if (c.w > 0) cand.push([c.fx, i - 1]);
+  if (c.w + 1 < W) cand.push([1 - c.fx, i + 1]);
+  if (c.r > 0) cand.push([c.fy, i - W]);
+  if (c.r + 1 < drawing.rows) cand.push([1 - c.fy, i + W]);
+  cand.sort((p, q) => p[0] - q[0]);
+  for (const [d, j] of cand) {
+    if (d > EDGE) break;
+    const o = regions.regionId[j];
+    if (o === id) continue;
+    const lo = Math.min(o, id), hi = Math.max(o, id);
+    const b = regions.boundaries.find((x) => x.a === lo && x.b === hi);
+    if (b) return { kind: 'boundary', id: b.id };
+  }
+  return { kind: 'region', id };
+}
+
+const sameSel = (a: Selection, b: Selection) => a === b || (!!a && !!b && a.kind === b.kind && a.id === b.id);
+
+// ---- Highlight mask ----
+function markSel(mask: Uint8Array, s: Selection, v: number): void {
+  if (!s) return;
+  const W = drawing.warps;
+  if (s.kind === 'region') {
+    for (let i = 0; i < mask.length; i++) if (regions.regionId[i] === s.id && mask[i] < v) mask[i] = v;
+    return;
+  }
+  const b = regions.boundaries[s.id];
+  if (!b) return;
+  const gaps = W - 1;
+  const set = (i: number) => { if (mask[i] < v) mask[i] = v; };
+  for (const e of b.vEdges) {
+    const r = Math.floor(e / gaps);
+    const i = r * W + (e - r * gaps);
+    set(i);
+    set(i + 1);
+  }
+  for (const e of b.hEdges) {
+    set(e);
+    set(e + W);
+  }
+}
+function uploadHilite(): void {
+  const mask = new Uint8Array(drawing.warps * drawing.rows);
+  if (stage === 'tech') {
+    markSel(mask, hover, 128);
+    markSel(mask, selection, 255);
+  }
+  renderer.uploadHilite(mask, drawing.warps, drawing.rows);
+  dirty = true;
+}
+
+// ---- Techniques ----
+const lab = () => paletteToLab(drawing.palette);
+function selectionColors(): [number, number] {
+  if (selection?.kind === 'boundary') {
+    const b = regions.boundaries[selection.id];
+    return [regions.regions[b.a].color, regions.regions[b.b].color];
+  }
+  if (selection?.kind === 'region') {
+    const c = regions.regions[selection.id].color;
+    // Its most common neighbour across a boundary.
+    let best = -1, bestN = -1;
+    for (const b of regions.boundaries) {
+      if (b.a !== selection.id && b.b !== selection.id) continue;
+      const n = b.vEdges.length + b.hEdges.length;
+      if (n > bestN) { bestN = n; best = regions.regions[b.a === selection.id ? b.b : b.a].color; }
+    }
+    return [best >= 0 ? best : 0, c];
+  }
+  return [1, 3];
+}
+function activeKeys(): Set<string> {
+  const out = new Set<string>();
+  if (selection?.kind === 'boundary') {
+    for (const t of assignments.boundaries.get(selection.id) ?? []) out.add(t.kind === 'outline' ? 'outline' : t.sub);
+  } else if (selection?.kind === 'region') {
+    const t = assignments.regions.get(selection.id);
+    if (t && t.kind !== 'flat') out.add(t.kind === 'qiang' ? t.sub : t.kind);
+  }
+  return out;
+}
+function selectionLabel(): string {
+  const pal = drawing.palette;
+  const chip = (c: number) => `<i class="chip" style="background:rgb(${pal[c * 3]},${pal[c * 3 + 1]},${pal[c * 3 + 2]})"></i>`;
+  if (selection?.kind === 'region') {
+    const r = regions.regions[selection.id];
+    return `色区 region ${chip(r.color)} ${r.cellCount} cells`;
+  }
+  if (selection?.kind === 'boundary') {
+    const b = regions.boundaries[selection.id];
+    return `边界 boundary ${chip(regions.regions[b.a].color)}|${chip(regions.regions[b.b].color)} ${b.vEdges.length}+${b.hEdges.length} edges`;
+  }
+  return '';
+}
+function onCard(card: CardDef): void {
+  if (!selection || selection.kind !== card.target) return;
+  pushUndo();
+  const active = activeKeys().has(card.key);
+  if (selection.kind === 'boundary') {
+    let list = [...(assignments.boundaries.get(selection.id) ?? [])];
+    if (card.key === 'outline') {
+      list = list.filter((t) => t.kind !== 'outline');
+      if (!active) list.push({ kind: 'outline', width: expert.outlineWidth });
+    } else {
+      // One qiang per boundary: picking another replaces it.
+      list = list.filter((t) => t.kind !== 'qiang');
+      if (!active && card.tech.kind === 'qiang' && card.tech.sub !== 'baoxin') {
+        list.push({ kind: 'qiang', sub: card.tech.sub, bandWidth: QIANG_BAND_WIDTH_DEFAULT, tooth: QIANG_TOOTH_LENGTH_DEFAULT } as BoundaryTechnique);
+      }
+    }
+    if (list.length) assignments.boundaries.set(selection.id, list);
+    else assignments.boundaries.delete(selection.id);
+  } else {
+    const r = regions.regions[selection.id];
+    const [nb] = selectionColors();
+    const dark = darkestIndex(lab());
+    let t: RegionTechnique | null = null;
+    if (!active) {
+      if (card.key === 'guan') t = { kind: 'guan', colors: [nb, r.color], stepWidth: 2, from: 'all', bias: [0, 0] };
+      else if (card.key === 'jie') t = { kind: 'jie', color: dark, bandWidth: 2 };
+      else if (card.key === 'baoxin') t = { kind: 'qiang', sub: 'baoxin', edgeColor: nb, coreColor: r.color, depth: QIANG_BAND_WIDTH_DEFAULT, tooth: QIANG_TOOTH_LENGTH_DEFAULT };
+    }
+    if (t) assignments.regions.set(selection.id, t);
+    else assignments.regions.delete(selection.id);
+  }
+  rebuild(false);
+  if (!active && card.key !== 'outline' && card.key !== 'changduan') {
+    toast(`${card.zh} 已记录；织造规则在第 3 阶段实现 · recorded, woven from phase 3`);
+  } else if (!active && card.key === 'changduan') {
+    toast('长短戗 已记录；按色区织入在第 3 阶段 · recorded, woven into the cloth from phase 3');
+  }
+}
+function updateGrid(): void {
+  const ov = selection?.kind === 'boundary' ? assignments.edges.get(selection.id) : undefined;
+  grid.update({
+    selection,
+    label: selectionLabel(),
+    colors: selectionColors(),
+    palette: drawing.palette,
+    active: activeKeys(),
+    defaultEdge: assignments.defaultEdge.kind,
+    override: ov ? ov.kind : 'default',
+  });
+}
+const joinEdge = () => ({ kind: 'join' as const, interval: expert.joinInterval, ...(expert.joinMinLength > 0 ? { minLength: expert.joinMinLength } : {}) });
+
+// ---- UI ----
+const left = document.getElementById('left')!;
+const drawPanel = new DrawPanel(left, draw, {
+  onTool: () => updateCursor(),
+  onAddThread: (rgb) => {
+    const n = drawing.palette.length / 3;
+    for (let i = 0; i < n; i++) {
+      if (drawing.palette[i * 3] === rgb[0] && drawing.palette[i * 3 + 1] === rgb[1] && drawing.palette[i * 3 + 2] === rgb[2]) {
+        draw.color = i;
+        drawPanel.sync();
+        return;
+      }
+    }
+    if (n >= MAX_PALETTE_SIZE) {
+      toast(`最多 ${MAX_PALETTE_SIZE} 色 · at most ${MAX_PALETTE_SIZE} threads`);
+      return;
+    }
+    pushUndo();
+    const p = new Uint8Array((n + 1) * 3);
+    p.set(drawing.palette);
+    p.set(rgb, n * 3);
+    drawing = { ...drawing, palette: p };
+    draw.color = n;
+    drawPanel.setPalette(p);
+    rebuild(false);
+  },
+  onDemo: () => replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud (procedural)'),
+  onBlank: () => replaceDrawing(createDrawing(expert.warps, expert.rows), '空白 blank'),
+  onImage: () => pickImage(useImage, toast),
+  onUndo: undo,
+  onRedo: redo,
+});
+drawPanel.setPalette(drawing.palette);
+drawPanel.setHistory(false, false);
+
+const grid = new TechniqueGrid(left, {
+  onCard,
+  onDefaultEdge: (k) => {
+    if (assignments.defaultEdge.kind === k) return;
+    pushUndo();
+    assignments.defaultEdge = k === 'slit' ? { kind: 'slit' } : joinEdge();
+    rebuild(false);
+  },
+  onEdgeOverride: (k) => {
+    if (selection?.kind !== 'boundary') return;
+    pushUndo();
+    if (k === 'default') assignments.edges.delete(selection.id);
+    else assignments.edges.set(selection.id, k === 'slit' ? { kind: 'slit' } : joinEdge());
+    rebuild(false);
+  },
+  onClearSelection: () => {
+    selection = null;
+    uploadHilite();
+    updateGrid();
+  },
+});
+
+// Weave stage controls.
+const weavePanel = document.createElement('section');
+weavePanel.className = 'panel weave';
+weavePanel.innerHTML = `
+  <p class="hint"><span class="zh">通经断纬：每块颜色各用一梭，交界处留下缝。</span><span class="en">Continuous warp, discontinuous weft: one shuttle per colour, slits where colours meet.</span></p>
+  <div class="row col">
+    <button data-t="backlit">逆光 hold to the light</button>
+    <button data-t="flipped">翻面 turn over</button>
+    <button data-t="slits">标缝 mark slits</button>
+    <button data-t="rotate">转光 rotate light</button>
+  </div>`;
+left.appendChild(weavePanel);
+const weaveBtns = [...weavePanel.querySelectorAll<HTMLButtonElement>('[data-t]')];
+function syncWeave(): void {
+  const on: Record<string, boolean> = { backlit: toggles.backlit, flipped: toggles.flipped, slits: view.showSlits, rotate: anim.autoRotate };
+  weaveBtns.forEach((b) => b.classList.toggle('on', on[b.dataset.t!]));
+}
+weaveBtns.forEach((b) => {
+  b.onclick = () => {
+    const t = b.dataset.t!;
+    if (t === 'backlit') toggles.backlit = !toggles.backlit;
+    if (t === 'flipped') toggles.flipped = !toggles.flipped;
+    if (t === 'slits') view.showSlits = !view.showSlits;
+    if (t === 'rotate') anim.autoRotate = !anim.autoRotate;
+    syncWeave();
+    dirty = true;
+  };
+});
+
+const stageBtns = [...document.querySelectorAll<HTMLButtonElement>('#stages button')];
+stageBtns.forEach((b) => (b.onclick = () => setStage(b.dataset.stage as Stage)));
+function setStage(s: Stage): void {
+  stage = s;
+  document.body.dataset.stage = s;
+  stageBtns.forEach((b) => b.classList.toggle('on', b.dataset.stage === s));
+  drawPanel.el.hidden = s !== 'draw';
+  grid.el.hidden = s !== 'tech';
+  weavePanel.hidden = s !== 'weave';
+  if (s !== 'weave') {
+    toggles.flipped = false;
+    silk.flipTheta = 0;
+  }
+  hover = null;
+  uploadHilite();
+  updateGrid();
+  syncWeave();
+  updateCursor();
+  Object.assign(cam, fit());
+  dirty = true;
+}
+function updateCursor(): void {
+  canvas.dataset.cursor = stage === 'draw' ? draw.tool : stage === 'tech' ? 'pick' : 'grab';
+}
+
+// ---- Image drafts ----
+function useImage(img: RGBAImage, name: string): void {
+  const g = gridSize(img.width, img.height, expert.warps, ROW_RATIO_DEFAULT, MAX_WARPS, MAX_ROWS);
+  let d: Drawing;
+  try {
+    d = drawingFromImage(img, g.warps, g.rows, expert.imageColours, expert.seed);
+  } catch (err) {
+    toast(`Image failed: ${(err as Error).message}`);
+    return;
+  }
+  replaceDrawing(d, `${name}  ${img.width}×${img.height} → ${d.palette.length / 3} 色`);
+}
+attachImageDrop(document.getElementById('drop')!, useImage, toast);
+
+// ---- Pointer ----
+let space = false;
+let stroke: { snap: Snap; w: number; r: number } | null = null;
+let down: { x: number; y: number } | null = null;
+
+attachCameraControls(canvas, cam, fit, () => (dirty = true), (e) => stage !== 'draw' || space || e.button !== 0);
+
+function applyTool(w: number, r: number): void {
+  const color = draw.tool === 'eraser' ? 0 : draw.color;
+  paintDisc(drawing, w, r, draw.brush - 1, color);
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || space) return;
+  if (stage === 'tech') {
+    down = { x: e.offsetX, y: e.offsetY };
+    return;
+  }
+  if (stage !== 'draw') return;
+  const c = cellAt(e);
+  if (!c) return;
+  const i = c.r * drawing.warps + c.w;
+  if (draw.tool === 'eyedropper') {
+    draw.color = drawing.cells[i];
+    draw.tool = 'brush';
+    drawPanel.sync();
+    updateCursor();
+    return;
+  }
+  if (draw.tool === 'fill') {
+    const s = snap();
+    if (floodFill(drawing, c.w, c.r, draw.color)) {
+      pushUndo(s);
+      commitDrawing();
+    }
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  stroke = { snap: snap(), w: c.w, r: c.r };
+  applyTool(c.w, c.r);
+  uploadDraftCells();
+});
+canvas.addEventListener('pointermove', (e) => {
+  const c = cellAt(e);
+  if (stroke && c) {
+    // Fill the gap between pointer events so fast strokes stay continuous.
+    const dw = c.w - stroke.w, dr = c.r - stroke.r;
+    const n = Math.max(Math.abs(dw), Math.abs(dr), 1);
+    // Steps are 4-connected (never a bare diagonal), so a 1-cell line stays
+    // one region instead of a chain of cells touching only at corners.
+    let pw = stroke.w, pr = stroke.r;
+    for (let k = 1; k <= n; k++) {
+      const w = Math.round(stroke.w + (dw * k) / n), r = Math.round(stroke.r + (dr * k) / n);
+      if (w !== pw && r !== pr) applyTool(w, pr);
+      applyTool(w, r);
+      pw = w;
+      pr = r;
+    }
+    stroke.w = c.w;
+    stroke.r = c.r;
+    uploadDraftCells();
+  }
+  if (stage === 'tech' && !down) {
+    const h = pick(e);
+    if (!sameSel(h, hover)) {
+      hover = h;
+      uploadHilite();
+    }
+  }
+  if (build && c) {
+    const warp = toggles.flipped ? drawing.warps - 1 - c.w : c.w;
+    renderHover(build, warp, c.r);
+  } else renderHover(null, -1, -1);
+});
+const endStroke = () => {
+  if (!stroke) return;
+  const changed = stroke.snap.d.cells.some((v, i) => v !== drawing.cells[i]);
+  if (changed) {
+    pushUndo(stroke.snap);
+    commitDrawing();
+  }
+  stroke = null;
+};
+canvas.addEventListener('pointerup', (e) => {
+  endStroke();
+  if (stage === 'tech' && down) {
+    const moved = Math.hypot(e.offsetX - down.x, e.offsetY - down.y);
+    down = null;
+    if (moved < 5) {
+      const s = pick(e);
+      selection = sameSel(s, selection) ? null : s;
+      uploadHilite();
+      updateGrid();
+    }
+  }
+});
+canvas.addEventListener('pointercancel', () => {
+  endStroke();
+  down = null;
+});
+canvas.addEventListener('pointerleave', () => {
+  renderHover(null, -1, -1);
+  if (hover) {
+    hover = null;
+    uploadHilite();
+  }
+});
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+window.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).closest('input, select, textarea')) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) redo();
+    else undo();
+    return;
+  }
+  if (mod) return;
+  if (e.key === ' ') {
+    space = true;
+    canvas.dataset.cursor = 'grab';
+    e.preventDefault();
+    return;
+  }
+  if (e.key === 'Escape' && selection) {
+    selection = null;
+    uploadHilite();
+    updateGrid();
+  }
+  if (e.key === '1') setStage('draw');
+  if (e.key === '2') setStage('tech');
+  if (e.key === '3') setStage('weave');
+  if (stage === 'draw') {
+    const k = e.key.toLowerCase();
+    if (k === 'b') drawPanel.setTool('brush');
+    if (k === 'f') drawPanel.setTool('fill');
+    if (k === 'e') drawPanel.setTool('eraser');
+    if (k === 'i') drawPanel.setTool('eyedropper');
+    if (e.key === '[' || e.key === ']') {
+      draw.brush = Math.min(5, Math.max(1, draw.brush + (e.key === ']' ? 1 : -1)));
+      drawPanel.sync();
+    }
+  }
+});
+window.addEventListener('keyup', (e) => {
+  if (e.key === ' ') {
+    space = false;
+    updateCursor();
+  }
+});
+
+// ---- Expert panel (lil-gui) ----
+const gui = new GUI({ title: '专家 expert' });
+gui.close();
+const redraw = () => (dirty = true);
+let timer = 0;
+const later = () => {
+  clearTimeout(timer);
+  timer = window.setTimeout(() => rebuild(false), 120);
+};
+const fEdge = gui.addFolder('缝与搭梭 slits & joins');
+fEdge.add(expert, 'slitMinRun', 1, 3, 1).name('缝 slit min run').onChange(later);
+fEdge.add(silk, 'slitWidth', 0, 0.6, 0.01).name('缝宽 slit width').onChange(redraw);
+const reJoin = () => {
+  // New join parameters apply to the global switch and every join override.
+  if (assignments.defaultEdge.kind === 'join') assignments.defaultEdge = joinEdge();
+  for (const [k, v] of assignments.edges) if (v.kind === 'join') assignments.edges.set(k, joinEdge());
+  later();
+};
+fEdge.add(expert, 'joinInterval', 2, 24, 1).name('搭梭间隔 interval').onChange(reJoin);
+fEdge.add(expert, 'joinMinLength', 0, 80, 1).name('只搭长缝 > rows (0 = all)').onChange(reJoin);
+const fTech = gui.addFolder('技法 techniques');
+fTech.add(expert, 'outlineWidth', { '1': 1, '2': 2 }).name('勾宽 outline width').onChange(() => {
+  for (const [k, list] of assignments.boundaries)
+    assignments.boundaries.set(k, list.map((t) => (t.kind === 'outline' ? { ...t, width: expert.outlineWidth } : t)));
+  later();
+});
+const fCanvas = gui.addFolder('画布 canvas');
+fCanvas.add(expert, 'warps', 40, MAX_WARPS, 1).name('经数 warps (new / import)');
+fCanvas.add(expert, 'rows', 20, MAX_ROWS, 1).name('纬数 rows (new)');
+fCanvas.add(expert, 'imageColours', 2, MAX_PALETTE_SIZE, 1).name('导入色数 import colours');
+fCanvas.add(expert, 'seed', 1, 99, 1).name('k-means seed');
+const fView = gui.addFolder('视图 view');
+fView.add(view, 'showGrid').name('网格 grid').onChange(redraw);
+fView.add(view, 'sourceMix', 0, 1, 0.01).name('画稿 drawing overlay').onChange(redraw);
+fView.add({ reset: () => { Object.assign(cam, fit()); dirty = true; } }, 'reset').name('复位 fit view');
+const fLight = gui.addFolder('光 light');
+fLight.add(silk, 'mode', ['silk', 'flat']).name('渲染 render').onChange(redraw);
+fLight.add(silk, 'lightAzimuth', 0, 360, 1).name('方位 azimuth').onChange(redraw).listen();
+fLight.add(silk, 'lightElevation', 5, 90, 1).name('高度 elevation').onChange(redraw);
+fLight.add(anim, 'rotateSpeed', 1, 90, 1).name('转光 °/s');
+fLight.add(silk, 'lightIntensity', 0, 3, 0.01).name('强度 intensity').onChange(redraw);
+fLight.add(silk, 'ambient', 0, 1, 0.01).name('环境 ambient').onChange(redraw);
+fLight.add(silk, 'sheen', 0, 3, 0.01).name('丝光 sheen').onChange(redraw);
+fLight.add(silk, 'sheenShift', 0, 1, 0.01).name('瓣距 sheen shift').onChange(redraw);
+fLight.add(silk, 'exposure', 0.2, 3, 0.01).name('曝光 exposure').onChange(redraw);
+fLight.add(silk, 'backIntensity', 0.2, 6, 0.01).name('背光强度 back light').onChange(redraw);
+const fThread = gui.addFolder('丝线 thread');
+fThread.add(silk, 'picksPerRow', 1, 4, 1).name('每行纬数 picks/row').onChange(redraw);
+fThread.add(silk, 'fibers', 3, 24, 1).name('丝数 filaments').onChange(redraw);
+fThread.add(silk, 'relief', 0.1, 2, 0.01).name('起伏 relief').onChange(redraw);
+fThread.add(silk, 'weftFill', 0.7, 1, 0.01).name('纬满 weft fill').onChange(redraw);
+fThread.add(silk, 'twist', 0, 30, 0.5).name('捻角 twist °').onChange(redraw);
+fThread.add(silk, 'dyeJitter', 0, 0.4, 0.005).name('染色不匀 dye jitter').onChange(redraw);
+for (const f of [fEdge, fTech, fCanvas, fView, fLight, fThread]) f.close();
+
+// ---- Boot ----
 function resize(): void {
   const dpr = window.devicePixelRatio || 1;
   const w = Math.round(canvas.clientWidth * dpr);
@@ -126,141 +721,41 @@ function resize(): void {
     dirty = true;
   }
 }
-
 window.addEventListener('resize', resize);
 resize();
+setSourceName('云纹示范 demo cloud (procedural)');
 rebuild(true);
-attachCameraControls(canvas, cam, fit, () => (dirty = true));
-const setCam = (c: Camera) => Object.assign(cam, c);
-
-canvas.addEventListener('pointermove', (e) => {
-  if (!build) return;
-  const dpr = window.devicePixelRatio || 1;
-  const [x, y] = screenToCloth(cam, e.offsetX * dpr, e.offsetY * dpr, canvas.width, canvas.height);
-  const W = build.state.warps;
-  const warp = toggles.flipped ? W - 1 - Math.floor(x) : Math.floor(x);
-  const row = Math.floor(y / build.state.cellAspect);
-  const inside = warp >= 0 && row >= 0 && warp < build.state.warps && row < build.state.rows;
-  const hr = inside ? row : -1;
-  if (hr !== view.hoverRow) {
-    view.hoverRow = hr;
-    dirty = true;
-  }
-  renderHover(build, warp, row);
-});
-canvas.addEventListener('pointerleave', () => {
-  view.hoverRow = -1;
-  renderHover(null, -1, -1);
-  dirty = true;
-});
-
-// ---- Drawing input ----
-function useImage(img: RGBAImage, name: string): void {
-  const prev = source;
-  source = img;
-  if (!rebuild(true)) {
-    source = prev; // keep drawing, name and cloth consistent
-    return;
-  }
-  renderer.uploadSource(img);
-  setSourceName(`${name}  ${img.width}×${img.height}`);
-}
-/** For scripted checks: load any Blob as the drawing. */
-async function loadBlob(blob: Blob, name = 'blob'): Promise<void> {
-  await loadFile(blob, useImage, toast, name);
-}
-attachImageDrop(document.getElementById('drop')!, useImage, toast);
-
-// ---- Panel ----
-const gui = new GUI({ title: 'KESI 缂丝' });
-let timer = 0;
-const later = (refit: boolean) => {
-  clearTimeout(timer);
-  timer = window.setTimeout(() => {
-    rebuild(refit);
-  }, 120);
-};
-const fLoom = gui.addFolder('Loom 织机');
-fLoom.add(loom, 'warps', 40, MAX_WARPS, 1).name('经数 warps').onChange(() => later(true));
-fLoom.add(loom, 'rowRatio', ROW_RATIO_RANGE[0], ROW_RATIO_RANGE[1], 0.01).name('纬粗比 row ratio').onChange(() => later(true));
-fLoom.add(loom, 'paletteSize', PALETTE_SIZE_RANGE[0], PALETTE_SIZE_RANGE[1], 1).name('色数 colours').onChange(() => later(false));
-fLoom.add(loom, 'seed', 1, 99, 1).name('k-means seed').onChange(() => later(false));
-const fTech = gui.addFolder('Techniques 技法');
-fTech.add(loom, 'slitMinRun', 1, 12, 1).name('缝 slit min run').onChange(() => later(false));
-fTech.add(silk, 'slitWidth', 0, 0.6, 0.01).name('缝宽 slit width').onChange(() => (dirty = true));
-fTech.add(loom, 'joinMode', { 关: 'off', 全部: 'all', 超长: 'threshold' }).name('搭梭 join').onChange(() => later(false));
-fTech.add(loom, 'joinInterval', 2, 24, 1).name('搭梭间隔 interval').onChange(() => later(false));
-fTech.add(loom, 'maxSlitLength', 2, 80, 1).name('缝长上限 max slit').onChange(() => later(false));
-fTech.add(loom.qiang, 'mode', { 关: 'off', '长短戗 long': 'long', '长短戗 short': 'short' }).name('戗 qiang').onChange(() => later(false));
-fTech.add(loom.qiang, 'bandWidth', 1, 16, 1).name('戗带宽 band (warps)').onChange(() => later(false));
-fTech.add(loom.qiang, 'toothLength', 1, 8, 1).name('齿长 tooth (warps)').onChange(() => later(false));
-fTech.add(loom.qiang, 'maxDeltaE', 2, 60, 1).name('戗色差上限 max ΔE').onChange(() => later(false));
-fTech.add(loom.outline, 'enabled').name('勾 outline').onChange(() => later(false));
-fTech.add(loom.outline, 'width', { '1': 1, '2': 2 }).name('勾宽 width').onChange(() => later(false));
-fTech.add(loom.outline, 'minDeltaE', 5, 80, 1).name('勾阈值 min ΔE').onChange(() => later(false));
-const fView = gui.addFolder('View 视图');
-fView.add(view, 'showGrid').name('网格 grid').onChange(() => (dirty = true));
-fView.add(view, 'showSlits').name('标缝 mark slits').onChange(() => (dirty = true));
-fView.add(view, 'sourceMix', 0, 1, 0.01).name('画稿 drawing').onChange(() => (dirty = true));
-const fDraft = gui.addFolder('Drawing 画稿');
-fDraft.add({ open: () => pickImage(useImage, toast) }, 'open').name('打开图片 open image…');
-fDraft.add({ test: () => useImage(testPattern, 'test pattern (procedural)') }, 'test').name('测试图 test pattern');
-fView.add({ flip: () => { toggles.flipped = !toggles.flipped; dirty = true; } }, 'flip').name('翻面 flip');
-fView.add({ reset: () => { setCam(fit()); dirty = true; } }, 'reset').name('复位 fit view');
-
-const fLight = gui.addFolder('Light 光');
-const redraw = () => (dirty = true);
-fLight.add(silk, 'mode', ['silk', 'flat']).name('渲染 render').onChange(redraw);
-fLight.add(silk, 'lightAzimuth', 0, 360, 1).name('方位 azimuth').onChange(redraw).listen();
-fLight.add(silk, 'lightElevation', 5, 90, 1).name('高度 elevation').onChange(redraw);
-fLight.add(anim, 'autoRotate').name('自转 auto rotate').onChange(redraw);
-fLight.add(anim, 'rotateSpeed', 1, 90, 1).name('°/s');
-fLight.add(silk, 'lightIntensity', 0, 3, 0.01).name('强度 intensity').onChange(redraw);
-fLight.add(silk, 'ambient', 0, 1, 0.01).name('环境 ambient').onChange(redraw);
-fLight.add(silk, 'sheen', 0, 3, 0.01).name('丝光 sheen').onChange(redraw);
-fLight.add(silk, 'sheenShift', 0, 1, 0.01).name('瓣距 sheen shift').onChange(redraw);
-fLight.add(silk, 'exposure', 0.2, 3, 0.01).name('曝光 exposure').onChange(redraw);
-fLight.add(toggles, 'backlit').name('逆光 backlight').onChange(redraw);
-fLight.add(silk, 'backIntensity', 0.2, 6, 0.01).name('背光强度 back light').onChange(redraw);
-const fThread = gui.addFolder('Thread 丝线');
-fThread.add(silk, 'picksPerRow', 1, 4, 1).name('每行纬数 picks/row').onChange(redraw);
-fThread.add(silk, 'fibers', 3, 24, 1).name('丝数 filaments').onChange(redraw);
-fThread.add(silk, 'relief', 0.1, 2, 0.01).name('起伏 relief').onChange(redraw);
-fThread.add(silk, 'weftFill', 0.7, 1, 0.01).name('纬满 weft fill').onChange(redraw);
-fThread.add(silk, 'twist', 0, 30, 0.5).name('捻角 twist °').onChange(redraw);
-fThread.add(silk, 'dyeJitter', 0, 0.4, 0.005).name('染色不匀 dye jitter').onChange(redraw);
-fThread.close();
+setStage('draw');
 
 let last = performance.now();
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  // Ease toggled states: backlight fades, flip turns the cloth over.
   const ease = (cur: number, target: number, rate: number) => {
     const d = target - cur;
     return Math.abs(d) < 1e-3 ? target : cur + d * Math.min(1, rate * dt);
   };
-  const bTarget = toggles.backlit ? 1 : 0;
+  const bTarget = toggles.backlit && stage === 'weave' ? 1 : 0;
   if (silk.backlight !== bTarget) {
     silk.backlight = ease(silk.backlight, bTarget, 5);
     dirty = true;
   }
   const fTarget = toggles.flipped ? Math.PI : 0;
   if (silk.flipTheta !== fTarget) {
-    // Constant angular speed, ~0.9 s for a half turn.
-    const step = (Math.PI / 0.9) * dt;
+    const step = (Math.PI / 0.9) * dt; // ~0.9 s per half turn
     const d = fTarget - silk.flipTheta;
     silk.flipTheta = Math.abs(d) <= step ? fTarget : silk.flipTheta + Math.sign(d) * step;
     dirty = true;
   }
-  if (anim.autoRotate) {
+  if (anim.autoRotate && stage === 'weave') {
     silk.lightAzimuth = (silk.lightAzimuth + anim.rotateSpeed * dt) % 360;
     dirty = true;
   }
   if (dirty) {
-    renderer.render(cam, view, silk);
+    renderer.render(cam, view, stage === 'weave' ? silk : { ...silk, mode: 'draft' });
     dirty = false;
   }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+

@@ -94,3 +94,19 @@ export const QIANG_MAX_DELTA_E_DEFAULT = 30;
 export const OUTLINE_WIDTH_DEFAULT: 1 | 2 = 1;
 /** Inclusive CIE76 outline threshold. TODO: verify; separates strong edges in the demo. */
 export const OUTLINE_MIN_DELTA_E_DEFAULT = 30;
+
+// ---- v2: region scheduling (docs/REGION-SCHEDULING.md §3) ----
+
+/** Max fell-height difference between neighbouring warps, in rows. TODO: verify (ask a weaver; kesi-reference §10). */
+export const RISE_MAX_DEFAULT = 6;
+/** A pocket narrower than this (warps) is hard to beat into. TODO: verify (depends on the comb's tooth width). */
+export const POCKET_MIN_W_DEFAULT = 3;
+/** Max depth (rows) of such a narrow pocket. TODO: verify. */
+export const POCKET_MAX_D_DEFAULT = 4;
+
+// ---- v2: palette (SPEC §5.1, decision C1) ----
+
+/** Colours on the drawing palette by default: one per shuttle hanging above the loom. Design choice, not a craft fact. */
+export const DRAW_PALETTE_SIZE = 12;
+/** Max colours from the expert thread rack, and for image import. Design choice (C1). */
+export const MAX_PALETTE_SIZE = 32;

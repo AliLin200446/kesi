@@ -14,7 +14,7 @@ export interface ViewOptions {
 }
 
 export interface SilkParams {
-  mode: 'silk' | 'flat';
+  mode: 'silk' | 'flat' | 'draft';
   lightAzimuth: number; // degrees, 0 = from +x (right), 90 = from the top of the cloth
   lightElevation: number; // degrees above the cloth plane
   lightIntensity: number;
@@ -38,6 +38,14 @@ export interface SilkParams {
 /** Size of the far-field unit target (2 warps × 2 picks). */
 const FAR_SIZE = 128;
 
+/** Fixed texture unit per sampler uniform (see the constructor). */
+export const SAMPLER_UNITS: [string, number][] = [
+  ['uState', 0], ['uPalette', 1], ['uSource', 2], ['uFarA', 3], ['uFarB', 4], ['uHilite', 5],
+];
+
+/** Unit used for uploads and mipmap generation, never sampled. */
+const SCRATCH_UNIT = 7;
+
 export class Renderer {
   readonly gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
@@ -46,6 +54,7 @@ export class Renderer {
   private stateTex: WebGLTexture;
   private paletteTex: WebGLTexture;
   private sourceTex: WebGLTexture;
+  private hiliteTex: WebGLTexture;
   private farA: WebGLTexture;
   private farB: WebGLTexture;
   private farFbo: WebGLFramebuffer;
@@ -59,10 +68,22 @@ export class Renderer {
     this.gl = gl;
     this.prog = program(gl, vert, clothFrag, 'cloth');
     this.u = uniforms(gl, this.prog);
+    // Give every sampler its own texture unit up front. Left at the default
+    // (unit 0), the usampler uState and the sampler2D uFarA/uFarB collide on
+    // the very first draw: GL_INVALID_OPERATION drops the far-field pass, the
+    // far-field averages stay black, and the fitted first screen renders dark
+    // until something triggers a redraw.
+    gl.useProgram(this.prog);
+    SAMPLER_UNITS.forEach(([name, unit]) => {
+      if (this.u[name]) gl.uniform1i(this.u[name], unit);
+    });
     this.vao = gl.createVertexArray()!;
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT); // creation binds; keep it off sampled units
     this.stateTex = texture(gl, gl.NEAREST);
     this.paletteTex = texture(gl, gl.NEAREST);
     this.sourceTex = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
+    this.hiliteTex = texture(gl, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
 
     // Far-field targets: half float when renderable, else RGBA8 with a /4 encoding.
     const halfFloat = !!gl.getExtension('EXT_color_buffer_float');
@@ -88,6 +109,7 @@ export class Renderer {
   uploadState(s: WeaveState, packed: Uint8Array): void {
     const gl = this.gl;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
     gl.bindTexture(gl.TEXTURE_2D, this.stateTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, s.warps, s.rows, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, packed);
 
@@ -103,9 +125,19 @@ export class Renderer {
     this.cellAspect = s.cellAspect;
   }
 
+  /** Highlight mask, one byte per cell (255 selected, 128 hovered, 0 none). */
+  uploadHilite(mask: Uint8Array, warps: number, rows: number): void {
+    const gl = this.gl;
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, this.hiliteTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, warps, rows, 0, gl.RED, gl.UNSIGNED_BYTE, mask);
+  }
+
   uploadSource(img: RGBAImage): void {
     const gl = this.gl;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTex);
     gl.texImage2D(
       gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, img.width, img.height, 0, gl.RGBA, gl.UNSIGNED_BYTE,
@@ -138,7 +170,7 @@ export class Renderer {
     const bi = silk.backIntensity;
     gl.uniform3f(u.uBackColor, bi, bi * 0.93, bi * 0.8);
     gl.uniform1f(u.uFlipTheta, silk.flipTheta);
-    gl.uniform1i(u.uMode, silk.mode === 'silk' ? 1 : 0);
+    gl.uniform1i(u.uMode, silk.mode === 'silk' ? 1 : silk.mode === 'draft' ? 2 : 0);
     gl.uniform1f(u.uCellAspect, this.cellAspect);
     gl.uniform1f(u.uFarDecode, this.farDecode);
   }
@@ -150,36 +182,43 @@ export class Renderer {
     gl.bindVertexArray(this.vao);
     this.setCommon(silk);
 
+    // Bind every sampler's texture before ANY draw. Uploads and texture
+    // creation leave arbitrary textures on whatever unit was active, and a
+    // float texture on uState's unit (or a uint one on a sampler2D's unit) is
+    // GL_INVALID_OPERATION, which silently drops the draw.
+    const texOf: Record<string, WebGLTexture | null> = {
+      uState: this.stateTex, uPalette: this.paletteTex, uSource: this.sourceTex, uHilite: this.hiliteTex,
+      // Pass 1 writes the far textures, so they must not be bound while it runs.
+      uFarA: null, uFarB: null,
+    };
+    const bindAll = () => {
+      for (const [name, unit] of SAMPLER_UNITS) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, texOf[name]);
+      }
+    };
+    bindAll();
+
     // Pass 1: far-field response of one periodic unit, then mip-average it.
-    // Unbind the far textures first so they are not sampled while written.
-    gl.activeTexture(gl.TEXTURE3);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.activeTexture(gl.TEXTURE4);
-    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.farFbo);
     gl.viewport(0, 0, FAR_SIZE, FAR_SIZE);
     gl.uniform1i(u.uPass, 1);
     gl.uniform2f(u.uViewport, FAR_SIZE, FAR_SIZE);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
     for (const t of [this.farA, this.farB]) {
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.generateMipmap(gl.TEXTURE_2D);
     }
+    gl.bindTexture(gl.TEXTURE_2D, null);
 
     // Pass 0: the screen.
     const { width, height } = this.canvas;
     gl.viewport(0, 0, width, height);
-    const bind = (unit: number, tex: WebGLTexture, name: string) => {
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.uniform1i(u[name], unit);
-    };
-    bind(0, this.stateTex, 'uState');
-    bind(1, this.paletteTex, 'uPalette');
-    bind(2, this.sourceTex, 'uSource');
-    bind(3, this.farA, 'uFarA');
-    bind(4, this.farB, 'uFarB');
+    texOf.uFarA = this.farA;
+    texOf.uFarB = this.farB;
+    bindAll();
 
     gl.uniform1i(u.uPass, 0);
     gl.uniform1f(u.uFarLod, Math.log2(FAR_SIZE));

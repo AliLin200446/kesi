@@ -1,4 +1,4 @@
-# KESI 数据契约 · 2.0.0
+# KESI 数据契约 · 2.0.2
 
 这份文件规定织造层（`src/weave/`）和渲染层、交互层、界面层（`render/`、`interact/`、`ui/`）之间交换的数据格式。目前是单 agent 模式（AGENTS.md）：改动不用等 ACK，但每次都要在下面的 CHANGELOG 里记一行，并写清理由。
 
@@ -10,12 +10,15 @@
 | 2026-12-18 | 2.0.0-draft | 新增画布、色区、技法分配、梭子段、线头、事件和第二张纹理 | v2 的使用流程与视频修正（SPEC v2） |
 | 2026-12-18 | **2.0.0** | 定稿：① 格子状态从 `woven` 0/1 改成枚举 未织 / 已引纬 / 已压实；② 新增织造顺序 `order` 和调度 `Schedule`，织造顺序不再等于行号；③ 边界处理「留缝 / 搭梭」改成按边界指定；④ 统计口径按 SPEC §6.6；⑤ 新增事件 `wait-below`；⑥ 勾线颜色按 Lab L 计算，不再写死 0 号；⑦ 戗新增 `fallback` 输出 | 依据 Ali 的决定和 REGION-SCHEDULING 设计。⑥ 和 ⑦ 来自 Phase 4 的 review |
 
+| 2026-12-18 | 2.0.1 | ① 代码层面的准绳改为 `src/contracts/`，这份文档只作说明；② 调度在「同一梭子段接着织」之后加「同色优先」；③ slitMinRun 范围 1–3；④ 新增 `previewTechnique` 的实现约定：已实现的规则跑真规则，其余返回占位 | Ali 对 C1–C11 的决定；分区推进设计已确认 |
+| 2026-12-18 | 2.0.2 | ① `src/contracts/index.ts` 建立，类型与本文档逐项对齐；② 色区编号按首格扫描序（row 0 起、从左到右），边界按 (a, b) 排序编号；③ `previewTechnique` 改为接收九宫格卡片 `GridTechnique` 和两色 `[a, b]`，返回 `PreviewResult`（只含格子，不含整套 BuildResult），默认 24×11；④ 新增 `buildFromDrawing` 的 `pending` 输出与 `remapAssignments` | ③ 九宫格只需要格子图，跑整套 plan 浪费且预览格太高放不下；②④ 画稿改动后要让技法跟着色区走（Phase 2 实现时发现） |
+
 约定：
 - 所有网格都按行存储，**row 0 在最下面**，下标为 `row*warps + warp`。
 - 竖直间隙数组的下标为 `row*(warps-1) + gap`，gap g 在 warp g 和 g+1 之间。
 - 颜色就是 palette 下标。
 - 所有函数都是纯函数，不修改输入；随机性只来自显式传入的 seed，结果是确定的。
-- 契约里的 TS 类型放在 `src/weave/contract.ts`，第 2 阶段创建。这份文档是规范，两者冲突时以这份文档为准（SPEC 冲突 C11 定下来之前先这样）。
+- **代码层面的准绳是 `src/contracts/`**（C11）。这份文档是说明，两者不一致时以 `src/contracts/` 为准，同时要修文档。
 
 ## 1. v1 现状（供对照）
 
@@ -277,15 +280,27 @@ interface WeaveEvent {
 
 ## 8. 预览接口（九宫格用）
 ```ts
+export type GridTechnique =
+  | { kind: 'outline' } | { kind: 'guan' } | { kind: 'jie' }
+  | { kind: 'qiang'; sub: QiangSub };
+
 export function previewTechnique(
-  t: RegionTechnique | BoundaryTechnique,
-  colors: number[],                       // 预览用的颜色下标
+  t: GridTechnique,
+  colors: [number, number],               // 预览用的两种颜色下标 (a, b)
   palette: Uint8Array,
-  size?: { warps: number; rows: number },  // 默认 24×16
-): BuildResult & { placeholder: boolean };
+  size?: { warps: number; rows: number },  // 默认 24×11
+): PreviewResult;   // { warps, rows, cellAspect, palette, cells, placeholder }
 ```
 - 织造层内部生成一块小画布：两种颜色，中间是一条斜边加一段曲边，这样台阶缝也能看到。然后对它套用这个技法。
-- 规则还没实现时，返回平缂的结果，并把 `placeholder` 设为 true，界面要标明这是占位。
+- 目前跑真规则的：勾（`applyBoundaryOutlines`）、长短戗（`applyQiang` long 模式）。
+- 规则还没实现时，返回平缂的格子，并把 `placeholder` 设为 true，界面要标明这是占位（卡片角标「示意」）。
+
+## 8.1 画稿到织物（Phase 2）
+- `computeRegions(cells, warps, rows) → Regions`：色区按首格扫描序编号；边界一对色区一条，按 (a, b) 排序编号。
+- `buildFromDrawing(drawing, assignments, { slitMinRun }, regions?) → BuildResult & { regions, pending }`：
+  - 已织入：按边界的勾；按边界的留缝 / 搭梭（全局开关 + 单条覆盖）。缝格按**原画稿**两侧色区归属找边界，勾线不改变缝属于哪条边界。
+  - 只记录、第 3 阶段织入：掼、结、六种戗，列在 `pending.regions` / `pending.boundaries`。
+- `remapAssignments(a, before, after) → { assignments, dropped }`：画稿改动后，旧色区映射到与它重叠格数最多的同色新色区，边界跟随两侧色区；对不上的丢弃并计数。
 
 ## 9. 戗子类型参数（`BoundaryTechnique.params`；默认值都是 TODO: verify）
 

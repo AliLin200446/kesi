@@ -47,6 +47,8 @@ export function attachCameraControls(
   cam: Camera,
   getFit: () => Camera,
   onChange: () => void,
+  /** Whether a one-pointer drag starting with this event pans (else the tool gets it). */
+  canPan: (e: PointerEvent) => boolean = () => true,
 ): void {
   const dpr = () => window.devicePixelRatio || 1;
   const pointers = new Map<number, { x: number; y: number }>();
@@ -75,6 +77,8 @@ export function attachCameraControls(
   );
 
   canvas.addEventListener('pointerdown', (e) => {
+    // A second finger always joins (pinch), even when the first one draws.
+    if (pointers.size === 0 && !canPan(e)) return;
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
     if (pointers.size === 2) {
@@ -105,7 +109,8 @@ export function attachCameraControls(
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('dblclick', () => {
+  canvas.addEventListener('dblclick', (e) => {
+    if (!canPan(e as PointerEvent)) return;
     Object.assign(cam, getFit());
     onChange();
   });

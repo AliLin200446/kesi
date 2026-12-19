@@ -24,9 +24,10 @@ uniform sampler2D uPalette;  // SRGB8_ALPHA8, 32 x 1
 uniform sampler2D uSource;   // the drawing, top row first
 uniform sampler2D uFarA;     // far-field response (mip chain), see uPass 1
 uniform sampler2D uFarB;
+uniform sampler2D uHilite;   // R8: 1 = selected, 0.5 = hovered region/boundary cells
 
 uniform int uPass;           // 0 = screen, 1 = far-field unit
-uniform int uMode;           // 0 = flat cells, 1 = silk
+uniform int uMode;           // 0 = flat cells, 1 = silk, 2 = draft (drawing on the warps)
 uniform vec2 uGrid;          // (warps, rows)
 uniform float uCellAspect;   // cell height / cell width
 uniform vec2 uCenter;        // view centre, warp-pitch units
@@ -477,6 +478,26 @@ vec3 farCloth(vec2 cellF, vec2 footprint, bool filtered) {
   return acc / float(n * n);
 }
 
+// Selection / hover overlay (UI state, not cloth): a tint inside the
+// highlighted cells and a line along the outer border of the set.
+float hl(ivec2 c) {
+  if (c.x < 0 || c.y < 0 || c.x >= int(uGrid.x) || c.y >= int(uGrid.y)) return 0.0;
+  return texelFetch(uHilite, c, 0).r;
+}
+vec3 hilite(vec3 col, ivec2 c, vec2 f, vec2 cellPx) {
+  float h = hl(c);
+  if (h <= 0.0) return col;
+  vec3 HL = h > 0.75 ? vec3(1.0, 0.78, 0.28) : vec3(1.0);
+  col = mix(col, HL, h > 0.75 ? 0.10 : 0.08);
+  float lw = 1.6;
+  float e = 0.0;
+  if (hl(c - ivec2(1, 0)) < h) e = max(e, 1.0 - smoothstep(lw - 1.0, lw, f.x * cellPx.x));
+  if (hl(c + ivec2(1, 0)) < h) e = max(e, 1.0 - smoothstep(lw - 1.0, lw, (1.0 - f.x) * cellPx.x));
+  if (hl(c - ivec2(0, 1)) < h) e = max(e, 1.0 - smoothstep(lw - 1.0, lw, f.y * cellPx.y));
+  if (hl(c + ivec2(0, 1)) < h) e = max(e, 1.0 - smoothstep(lw - 1.0, lw, (1.0 - f.y) * cellPx.y));
+  return mix(col, HL, 0.9 * e);
+}
+
 void main() {
   if (uPass == 1) {
     // One periodic unit: 2 warps x 2 picks, filaments fully resolved.
@@ -504,7 +525,28 @@ void main() {
   vec2 footprint = 1.0 / max(cellPx, vec2(1e-3));
 
   vec3 col;
-  if (uMode == 0) {
+  if (uMode == 2) {
+    // Draft: the drawing as flat thread colours, with the warps showing
+    // through (the canvas is the loom). No sheen, no tonemap.
+    // Page colour around the canvas (#e9e3d6), already sRGB.
+    if (!insideCloth(cellF)) { outColor = vec4(0.914, 0.890, 0.839, 1.0); return; }
+    ivec2 c = ivec2(cellF);
+    uvec4 st = texelFetch(uState, c, 0);
+    vec3 thread = texelFetch(uPalette, ivec2(int(st.r), 0), 0).rgb;
+    vec2 f = fract(cellF);
+    float warpW = max(0.6, 0.11 * cellPx.x);
+    float line = 1.0 - smoothstep(warpW - 0.5, warpW + 0.5, abs(f.x - 0.5) * cellPx.x);
+    // Below ~4 px per warp the lines would alias: fade to their average.
+    float avg = min(1.0, 2.0 * warpW / max(cellPx.x, 1e-3));
+    float k = mix(avg, line, smoothstep(3.0, 6.0, cellPx.x));
+    col = mix(thread, uWarpColor, 0.30 * k);
+    // Rows read as weft lines when zoomed in.
+    float rowLine = 1.0 - smoothstep(0.0, 1.2, min(f.y, 1.0 - f.y) * cellPx.y);
+    col *= 1.0 - 0.18 * rowLine * smoothstep(6.0, 12.0, cellPx.y);
+    col = hilite(col, c, f, cellPx);
+    outColor = vec4(toSrgb(col), 1.0);
+    return;
+  } else if (uMode == 0) {
     col = farCloth(cellF, footprint, min(cellPx.x, cellPx.y) < 2.0);
   } else {
     float t = smoothstep(1.5, 5.0, min(cellPx.x, pickPx));
@@ -547,6 +589,7 @@ void main() {
       col = mix(col, SLIT_MARK, max(left, right));
     }
     if (c.y == uHoverRow) col = mix(col, vec3(1.0), 0.08);
+    col = hilite(col, c, f, cellPx);
   }
 
   outColor = vec4(toSrgb(tonemap(col * uExposure)), 1.0);
