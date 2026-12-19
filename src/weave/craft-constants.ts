@@ -110,3 +110,10 @@ export const POCKET_MAX_D_DEFAULT = 4;
 export const DRAW_PALETTE_SIZE = 12;
 /** Max colours from the expert thread rack, and for image import. Design choice (C1). */
 export const MAX_PALETTE_SIZE = 32;
+
+// ---- v2: techniques recorded in phase 2, woven from phase 3 ----
+
+/** 掼: warp pitches per shading step. TODO: verify (kesi-reference §10 asks the weaver about 掼 width). */
+export const GUAN_STEP_WIDTH_DEFAULT = 2;
+/** 结: width of the contour band, in warps. TODO: verify (结 is 待核实, SPEC §3). */
+export const JIE_BAND_WIDTH_DEFAULT = 2;

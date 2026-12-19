@@ -5,9 +5,10 @@
  * (掼, 结, 包心戗) need a region, boundary techniques the others.
  */
 import type { GridTechnique, QiangSub } from '../contracts';
+import type { Selection } from '../interact/pick';
 import { previewTechnique } from '../weave/preview';
 
-export type Selection = { kind: 'region'; id: number } | { kind: 'boundary'; id: number } | null;
+export type { Selection };
 
 export interface CardDef {
   key: string;
@@ -38,6 +39,8 @@ export interface GridHooks {
   /** 'default' removes the override. */
   onEdgeOverride(kind: 'default' | 'slit' | 'join'): void;
   onClearSelection(): void;
+  /** 勾宽 of the selected boundary's outline (SPEC §5.2: 1–2 warps). */
+  onOutlineWidth(w: 1 | 2): void;
 }
 
 export interface GridView {
@@ -49,6 +52,8 @@ export interface GridView {
   active: Set<string>;
   defaultEdge: 'slit' | 'join';
   override: 'default' | 'slit' | 'join';
+  /** Width of the selected boundary's outline, or null when it has none. */
+  outlineWidth: 1 | 2 | null;
 }
 
 const PX = 4; // preview pixels per warp
@@ -60,6 +65,8 @@ export class TechniqueGrid {
   private edgeBtns: HTMLButtonElement[] = [];
   private overrideRow: HTMLElement;
   private overrideBtns: HTMLButtonElement[] = [];
+  private widthRow!: HTMLElement;
+  private widthBtns: HTMLButtonElement[] = [];
   private lastPreviewKey = '';
 
   constructor(host: HTMLElement, private hooks: GridHooks) {
@@ -69,10 +76,11 @@ export class TechniqueGrid {
       <p class="hint"><span class="zh">点一块色区或一条边界，再选技法。</span><span class="en">Pick a colour region or a boundary, then a technique.</span></p>
       <div class="sel"></div>
       <div class="grid9"></div>
+      <div class="row seg outline-width"><span class="lbl">勾宽 outline</span><button data-w="1">1 经</button><button data-w="2">2 经</button></div>
       <div class="lbl">边界 edges</div>
       <div class="row seg edge-default"><button data-k="slit">留缝 slit</button><button data-k="join">搭梭 join</button></div>
       <div class="row seg edge-override"><span class="lbl">此边界 this boundary</span><button data-k="default">随全局</button><button data-k="slit">留缝</button><button data-k="join">搭梭</button></div>
-      <p class="note">勾 与 长短戗 的预览由真实规则生成；标「示意」的技法规则尚未实现，预览为平纹。<br><span class="en">Outline and long-short qiang previews run the real rules. Cards marked 示意 are placeholders: the rule is not implemented yet.</span></p>`;
+      <p class="note">勾 与 长短戗 的预览由真实规则生成；标「示意」的技法规则尚未实现，预览为平缂。<br><span class="en">Outline and long-short qiang previews run the real rules. Cards marked 示意 are placeholders: the rule is not implemented yet.</span></p>`;
     host.appendChild(this.el);
     this.sel = this.el.querySelector('.sel')!;
     const grid = this.el.querySelector('.grid9')!;
@@ -92,6 +100,11 @@ export class TechniqueGrid {
     this.el.querySelectorAll<HTMLButtonElement>('.edge-default button').forEach((b) => {
       this.edgeBtns.push(b);
       b.onclick = () => hooks.onDefaultEdge(b.dataset.k as 'slit' | 'join');
+    });
+    this.widthRow = this.el.querySelector('.outline-width')!;
+    this.widthRow.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      this.widthBtns.push(b);
+      b.onclick = () => hooks.onOutlineWidth(+b.dataset.w! as 1 | 2);
     });
     this.overrideRow = this.el.querySelector('.edge-override')!;
     this.overrideRow.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
@@ -122,6 +135,8 @@ export class TechniqueGrid {
       el.classList.toggle('on', v.active.has(def.key));
       el.title = applicable ? '' : def.target === 'region' ? '选择一块色区 · select a region' : '选择一条边界 · select a boundary';
     }
+    this.widthRow.style.display = v.outlineWidth ? '' : 'none';
+    this.widthBtns.forEach((b) => b.classList.toggle('on', +b.dataset.w! === v.outlineWidth));
     this.edgeBtns.forEach((b) => b.classList.toggle('on', b.dataset.k === v.defaultEdge));
     this.overrideRow.style.display = s?.kind === 'boundary' ? '' : 'none';
     this.overrideBtns.forEach((b) => b.classList.toggle('on', b.dataset.k === v.override));

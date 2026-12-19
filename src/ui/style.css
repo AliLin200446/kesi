@@ -242,3 +242,4 @@ body[data-stage='weave'] .panel button.on { background: #d9d3c7; color: #111; }
   #stats, #hover, #source { display: none; }
   #stages button .en { display: none; }
 }
+.panel .edge-override .lbl, .panel .outline-width .lbl { flex-basis: 100%; margin-bottom: 2px; }

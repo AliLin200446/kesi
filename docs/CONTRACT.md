@@ -9,7 +9,6 @@
 | 2026-12-18 | 1.x | 记录现状：main `58e5b55`，加上 Phase 4 的两个分支 | 第一次把接口写成文件 |
 | 2026-12-18 | 2.0.0-draft | 新增画布、色区、技法分配、梭子段、线头、事件和第二张纹理 | v2 的使用流程与视频修正（SPEC v2） |
 | 2026-12-18 | **2.0.0** | 定稿：① 格子状态从 `woven` 0/1 改成枚举 未织 / 已引纬 / 已压实；② 新增织造顺序 `order` 和调度 `Schedule`，织造顺序不再等于行号；③ 边界处理「留缝 / 搭梭」改成按边界指定；④ 统计口径按 SPEC §6.6；⑤ 新增事件 `wait-below`；⑥ 勾线颜色按 Lab L 计算，不再写死 0 号；⑦ 戗新增 `fallback` 输出 | 依据 Ali 的决定和 REGION-SCHEDULING 设计。⑥ 和 ⑦ 来自 Phase 4 的 review |
-
 | 2026-12-18 | 2.0.1 | ① 代码层面的准绳改为 `src/contracts/`，这份文档只作说明；② 调度在「同一梭子段接着织」之后加「同色优先」；③ slitMinRun 范围 1–3；④ 新增 `previewTechnique` 的实现约定：已实现的规则跑真规则，其余返回占位 | Ali 对 C1–C11 的决定；分区推进设计已确认 |
 | 2026-12-18 | 2.0.2 | ① `src/contracts/index.ts` 建立，类型与本文档逐项对齐；② 色区编号按首格扫描序（row 0 起、从左到右），边界按 (a, b) 排序编号；③ `previewTechnique` 改为接收九宫格卡片 `GridTechnique` 和两色 `[a, b]`，返回 `PreviewResult`（只含格子，不含整套 BuildResult），默认 24×11；④ 新增 `buildFromDrawing` 的 `pending` 输出与 `remapAssignments` | ③ 九宫格只需要格子图，跑整套 plan 浪费且预览格太高放不下；②④ 画稿改动后要让技法跟着色区走（Phase 2 实现时发现） |
 

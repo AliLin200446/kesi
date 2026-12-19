@@ -8,6 +8,11 @@
  * (ties: the lower region id), or explicitly 'a' / 'b'.
  * Colour: the assigned one, else the darkest palette entry by L* (slot 0 is
  * the ground, not necessarily the darkest — CONTRACT §2.6).
+ * An outline in the side region's own colour would change nothing, so with
+ * the default side it moves to the other region (ink | white: the ink line
+ * goes into the white side).
+ * `owner[i]` is the boundary an outline cell belongs to (-1 elsewhere), so
+ * slits created by the outline follow that boundary's slit / join setting.
  */
 import type { BoundaryTechnique, Regions } from '../contracts';
 import { darkestIndex, paletteToLab } from './techniques';
@@ -21,10 +26,11 @@ export function applyBoundaryOutlines(
   palette: Uint8Array,
   reg: Regions,
   outlines: Map<number, OutlineTech>,
-): { cells: Uint8Array; outline: Uint8Array } {
+): { cells: Uint8Array; outline: Uint8Array; owner: Int32Array } {
   const out = cells.slice();
   const mask = new Uint8Array(cells.length);
-  if (outlines.size === 0) return { cells: out, outline: mask };
+  const owner = new Int32Array(cells.length).fill(-1);
+  if (outlines.size === 0) return { cells: out, outline: mask, owner };
   const lab = paletteToLab(palette);
   const dark = darkestIndex(lab);
   const gaps = warps - 1;
@@ -40,9 +46,11 @@ export function applyBoundaryOutlines(
       side = lb < la ? bd.b : bd.a;
     }
     const color = t.color ?? dark;
+    if (t.side !== 'a' && t.side !== 'b' && reg.regions[side].color === color) side = side === bd.a ? bd.b : bd.a;
     const mark = (i: number) => {
       out[i] = color;
       mask[i] = 1;
+      owner[i] = bid;
     };
     for (const e of bd.vEdges) {
       const r = Math.floor(e / gaps);
@@ -64,5 +72,5 @@ export function applyBoundaryOutlines(
       if (reg.regionId[i] === side) mark(i);
     }
   }
-  return { cells: out, outline: mask };
+  return { cells: out, outline: mask, owner };
 }

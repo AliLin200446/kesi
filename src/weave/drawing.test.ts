@@ -166,3 +166,79 @@ describe('remapAssignments', () => {
     expect(remapAssignments(a, before, gone).dropped).toBe(3);
   });
 });
+
+describe('review fixes (phase 2)', () => {
+  const two = () => {
+    const d = createDrawing(6, 6);
+    d.cells.set(grid('000111', '000111', '000111', '000111', '000111', '000111').cells);
+    return d;
+  };
+
+  it('a join override also covers the slit an outline creates inside the region', () => {
+    const d = two();
+    const a = emptyAssignments();
+    a.boundaries.set(0, [{ kind: 'outline', width: 1 }]);
+    a.edges.set(0, { kind: 'join', interval: 2 });
+    const b = buildFromDrawing(d, a, { slitMinRun: 3 });
+    const gaps = 5;
+    // Two slit columns now: the original edge and the one beside the outline. Both get joins.
+    const cols = new Set<number>();
+    for (let k = 0; k < b.join.length; k++) if (b.join[k]) cols.add(k % gaps);
+    expect(cols.size).toBe(2);
+  });
+
+  it('an outline never lands ink on ink: on the darkest region it goes to the other side', () => {
+    const pal = Uint8Array.of(240, 240, 240, 10, 10, 10); // 0 white, 1 ink (darkest)
+    const g = grid('0011', '0011');
+    const reg = computeRegions(g.cells, 4, 2);
+    const out = applyBoundaryOutlines(g.cells, 4, 2, pal, reg, new Map([[0, { kind: 'outline', width: 1 }]]));
+    expect(ascii(out.cells, 4, 2)).toEqual(['0111', '0111']);
+    expect([...out.owner].filter((o) => o === 0).length).toBe(2);
+  });
+
+  it('remap counts a technique lost when two regions merge', async () => {
+    const { remapAssignments } = await import('./assemble');
+    const before = computeRegions(grid('010', '010').cells, 3, 2); // regions: 0 (left), 1 (the 1s), 2 (right)
+    const a = emptyAssignments();
+    a.regions.set(0, { kind: 'jie', color: 1, bandWidth: 2 });
+    a.regions.set(2, { kind: 'guan', colors: [1, 0], stepWidth: 2, from: 'all' });
+    const after = computeRegions(grid('000', '000').cells, 3, 2);
+    const m = remapAssignments(a, before, after);
+    expect(m.assignments.regions.size).toBe(1);
+    expect(m.assignments.regions.get(0)?.kind).toBe('jie'); // the lower old id wins
+    expect(m.dropped).toBe(1);
+  });
+
+  it('join minLength is inclusive (CONTRACT §3.3: length >= minLength)', () => {
+    const d = createDrawing(2, 3);
+    d.cells.set(grid('01', '01', '01').cells); // one slit, 3 rows
+    const join = (minLength: number) =>
+      buildFromDrawing(d, emptyAssignments({ kind: 'join', interval: 2, minLength }), { slitMinRun: 1 }).joinCount;
+    expect(join(3)).toBe(1);
+    expect(join(4)).toBe(0);
+  });
+
+  it('image drafts put the most used thread in slot 0 (the ground)', async () => {
+    const { drawingFromImage } = await import('./drawing');
+    const W = 40, H = 30, data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      const dark = i % W < 6; // a thin black stripe on a light ground
+      data.set(dark ? [0, 0, 0, 255] : [230, 200, 160, 255], i * 4);
+    }
+    const d = drawingFromImage({ width: W, height: H, data }, 40, 18, 2);
+    expect(d.palette[0]).toBeGreaterThan(150); // ground is the light colour
+    const zeros = d.cells.filter((c) => c === 0).length;
+    expect(zeros).toBeGreaterThan(d.cells.length / 2);
+  });
+
+  it('stroke cells are 4-connected', async () => {
+    const { strokeCells } = await import('./drawing');
+    const cells = [[0, 0], ...strokeCells(0, 0, 4, 3)];
+    for (let k = 1; k < cells.length; k++) {
+      const [w0, r0] = cells[k - 1], [w1, r1] = cells[k];
+      expect(Math.abs(w1 - w0) + Math.abs(r1 - r0)).toBe(1);
+    }
+    expect(cells.at(-1)).toEqual([4, 3]);
+    expect(strokeCells(2, 2, 2, 2)).toEqual([]);
+  });
+});

@@ -51,7 +51,7 @@ export class DrawPanel {
     this.el.innerHTML = `
       <p class="hint"><span class="zh">画下图样，织机只认色线。</span><span class="en">Draw the pattern. The loom only knows coloured threads.</span></p>
       <div class="row tools"></div>
-      <div class="row size"><span class="lbl">笔粗 size</span><input type="range" min="1" max="5" step="1"><output></output></div>
+      <div class="row size"><span class="lbl" title="1 = one cell; n = a disc of radius n−1 cells">笔径 radius</span><input type="range" min="1" max="5" step="1"><output></output></div>
       <div class="lbl">梭 shuttles</div>
       <div class="swatches"></div>
       <details class="rack-wrap"><summary>专家 · 线架 thread rack (≤ ${MAX_PALETTE_SIZE})</summary><div class="rack"></div></details>

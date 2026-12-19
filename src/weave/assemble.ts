@@ -10,7 +10,7 @@ import type { Assignments, BoundaryTechnique, Drawing, EdgeHandling, Regions } f
 import type { BuildResult } from './build';
 import { applyBoundaryOutlines } from './outline-boundary';
 import { applyJoinFlags, applyJoins, applySlitFlags, computeSegments, countMask, detectSlits, planStats } from './plan';
-import { computeRegions } from './regions';
+import { boundaryOf, computeRegions } from './regions';
 import { createState, FLAG_TECHNIQUE_MASK, Technique } from './state';
 
 export interface DrawingBuild extends BuildResult {
@@ -51,21 +51,17 @@ export function buildFromDrawing(d: Drawing, a: Assignments, opt: AssembleOption
   state.segmentIndex = seg.segmentIndex;
   const rawSlit = detectSlits(state.color, warps, rows, opt.slitMinRun);
 
-  // Slit / join per boundary. Each slit gap-cell belongs to the boundary of
-  // the ORIGINAL regions on its two sides (an outline does not move it to
-  // another boundary); gaps inside one original region use the default.
+  // Slit / join per boundary. A slit gap-cell between two ORIGINAL regions
+  // belongs to their boundary. A slit inside one original region was made by
+  // an outline: it belongs to the boundary that outline cell came from.
   const gaps = Math.max(0, warps - 1);
   const handlingAt = (k: number): EdgeHandling => {
+    if (a.edges.size === 0) return a.defaultEdge;
     const r = Math.floor(k / gaps);
     const i = r * warps + (k - r * gaps);
-    const x = reg.regionId[i];
-    const y = reg.regionId[i + 1];
-    if (x !== y) {
-      const lo = Math.min(x, y), hi = Math.max(x, y);
-      const bd = reg.boundaries.find((b) => b.a === lo && b.b === hi);
-      if (bd && a.edges.has(bd.id)) return a.edges.get(bd.id)!;
-    }
-    return a.defaultEdge;
+    let bid = boundaryOf(reg, reg.regionId[i], reg.regionId[i + 1]);
+    if (bid < 0) bid = ol.owner[i] >= 0 ? ol.owner[i] : ol.owner[i + 1];
+    return (bid >= 0 && a.edges.get(bid)) || a.defaultEdge;
   };
   const variants = new Map<string, { slit: Uint8Array; join: Uint8Array }>();
   const slit = new Uint8Array(rawSlit.length);
@@ -80,10 +76,12 @@ export function buildFromDrawing(d: Drawing, a: Assignments, opt: AssembleOption
     const key = `${h.interval}/${h.minLength ?? 0}`;
     let v = variants.get(key);
     if (!v) {
+      // CONTRACT §3.3: slits with length >= minLength are joined;
+      // applyJoins joins length > maxSlitLength.
       v = applyJoins(rawSlit, warps, rows, {
         mode: h.minLength ? 'threshold' : 'all',
         interval: h.interval,
-        maxSlitLength: h.minLength ?? 0,
+        maxSlitLength: (h.minLength ?? 1) - 1,
       });
       variants.set(key, v);
     }
@@ -115,7 +113,8 @@ export function buildFromDrawing(d: Drawing, a: Assignments, opt: AssembleOption
  * Keep technique assignments attached to "the same" regions after the
  * drawing is edited. An old region maps to the new region of the same colour
  * that shares the most cells with it (cells keep their position on the
- * loom). A boundary follows its two regions. Assignments whose regions
+ * loom). A boundary follows its two regions. When two old regions merge,
+ * the lower old id keeps its assignment and the other counts as dropped. Assignments whose regions
  * vanished are dropped; the count is returned so the UI can say so.
  */
 export function remapAssignments(a: Assignments, before: Regions, after: Regions): { assignments: Assignments; dropped: number } {
@@ -138,18 +137,19 @@ export function remapAssignments(a: Assignments, before: Regions, after: Regions
   for (const b of before.boundaries) {
     const x = regionMap.get(b.a);
     const y = regionMap.get(b.b);
-    if (x === undefined || y === undefined || x === y) continue;
-    const lo = Math.min(x, y), hi = Math.max(x, y);
-    const nb = after.boundaries.find((q) => q.a === lo && q.b === hi);
-    if (nb) boundaryMap.set(b.id, nb.id);
+    if (x === undefined || y === undefined) continue;
+    const nb = boundaryOf(after, x, y);
+    if (nb >= 0) boundaryMap.set(b.id, nb);
   }
   let dropped = 0;
+  // Two old regions (or boundaries) merged into one: keep the assignment of
+  // the lower old id, drop and count the rest.
   const move = <T>(src: Map<number, T>, map: Map<number, number>): Map<number, T> => {
     const out = new Map<number, T>();
-    for (const [k, v] of src) {
+    for (const k of [...src.keys()].sort((p, q) => p - q)) {
       const nk = map.get(k);
-      if (nk === undefined) dropped++;
-      else out.set(nk, v);
+      if (nk === undefined || out.has(nk)) dropped++;
+      else out.set(nk, src.get(k)!);
     }
     return out;
   };

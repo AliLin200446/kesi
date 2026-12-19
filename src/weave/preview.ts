@@ -5,7 +5,7 @@
  * implemented yet return the flat grid with `placeholder: true`.
  */
 import type { GridTechnique, PreviewResult } from '../contracts';
-import { ROW_RATIO_DEFAULT } from './craft-constants';
+import { QIANG_BAND_WIDTH_DEFAULT, QIANG_TOOTH_LENGTH_DEFAULT, ROW_RATIO_DEFAULT } from './craft-constants';
 import { applyBoundaryOutlines } from './outline-boundary';
 import { applyQiang } from './qiang';
 import { computeRegions } from './regions';
@@ -44,7 +44,7 @@ export function previewTechnique(
     // 长短戗 uses Codex's long/short threshold rule (qiang.ts). The mixture
     // ratio comes from a linear Lab ramp across a band around the edge.
     const lab = paletteToLab(palette);
-    const band = 10;
+    const band = QIANG_BAND_WIDTH_DEFAULT; // same defaults as an assigned 长短戗
     const cellLab = new Float32Array(warps * rows * 3);
     for (let r = 0; r < rows; r++)
       for (let w = 0; w < warps; w++) {
@@ -54,7 +54,7 @@ export function previewTechnique(
     const q = applyQiang(cells, cellLab, lab, warps, rows, base.cellAspect, {
       mode: 'long',
       bandWidth: band,
-      toothLength: 2,
+      toothLength: QIANG_TOOTH_LENGTH_DEFAULT,
       maxDeltaE: 1000, // preview colours may be far apart
     });
     return { ...base, cells: q.color, placeholder: false };

@@ -81,6 +81,26 @@ export function paintDisc(d: Drawing, w: number, r: number, radius: number, colo
   return changed;
 }
 
+/**
+ * Cells a stroke passes from (w0, r0) to (w1, r1), excluding the start.
+ * Steps are 4-connected (a diagonal step adds the corner cell), so a
+ * one-cell line is one region, not a chain touching only at corners.
+ */
+export function strokeCells(w0: number, r0: number, w1: number, r1: number): [number, number][] {
+  const out: [number, number][] = [];
+  const dw = w1 - w0, dr = r1 - r0;
+  const n = Math.max(Math.abs(dw), Math.abs(dr));
+  let pw = w0, pr = r0;
+  for (let k = 1; k <= n; k++) {
+    const w = Math.round(w0 + (dw * k) / n), r = Math.round(r0 + (dr * k) / n);
+    if (w !== pw && r !== pr) out.push([w, pr]);
+    out.push([w, r]);
+    pw = w;
+    pr = r;
+  }
+  return out;
+}
+
 /** 4-connected flood fill in place from (w, r); returns cells changed. */
 export function floodFill(d: Drawing, w: number, r: number, color: number): number {
   if (w < 0 || r < 0 || w >= d.warps || r >= d.rows) return 0;
@@ -104,11 +124,25 @@ export function floodFill(d: Drawing, w: number, r: number, color: number): numb
   return changed;
 }
 
-/** Image draft (C1): area-resample to the grid, k-means in Lab to `n` threads. */
+/** Image draft (C1): area-resample to the grid, k-means in Lab to `n` threads; the most used thread becomes slot 0 (ground). */
 export function drawingFromImage(img: RGBAImage, warps: number, rows: number, n = MAX_PALETTE_SIZE, seed = 1, rowRatio = ROW_RATIO_DEFAULT): Drawing {
   const lab = resampleToLab(img, warps, rows);
   const q = kmeansLab(lab, Math.min(n, MAX_PALETTE_SIZE), seed);
-  return { warps, rows, cellAspect: 1 / rowRatio, palette: q.palette, cells: q.indices, source: lab };
+  // Slot 0 is the ground (CONTRACT §3.1): the most used thread, not the
+  // darkest one k-means puts first. Swap it into slot 0.
+  const k = q.palette.length / 3;
+  const counts = new Uint32Array(k);
+  for (const c of q.indices) counts[c]++;
+  let g = 0;
+  for (let i = 1; i < k; i++) if (counts[i] > counts[g]) g = i;
+  const palette = q.palette.slice();
+  const cells = q.indices.slice();
+  if (g !== 0) {
+    palette.set(q.palette.subarray(g * 3, g * 3 + 3), 0);
+    palette.set(q.palette.subarray(0, 3), g * 3);
+    for (let i = 0; i < cells.length; i++) cells[i] = cells[i] === g ? 0 : cells[i] === 0 ? g : cells[i];
+  }
+  return { warps, rows, cellAspect: 1 / rowRatio, palette, cells, source: lab };
 }
 
 /**

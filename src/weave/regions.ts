@@ -75,11 +75,22 @@ export function computeRegions(cells: ArrayLike<number>, warps: number, rows: nu
   return { regionId, regions, boundaries };
 }
 
+const pairIndexCache = new WeakMap<Regions, Map<number, number>>();
+
+/** Boundary id by region pair, built once per Regions (O(1) lookups). */
+export function boundaryOf(reg: Regions, x: number, y: number): number {
+  let m = pairIndexCache.get(reg);
+  const R = reg.regions.length;
+  if (!m) {
+    m = new Map();
+    for (const b of reg.boundaries) m.set(b.a * R + b.b, b.id);
+    pairIndexCache.set(reg, m);
+  }
+  if (x === y) return -1;
+  return m.get(Math.min(x, y) * R + Math.max(x, y)) ?? -1;
+}
+
 /** Boundary between the regions of two cells, or -1. */
 export function boundaryBetween(reg: Regions, i: number, j: number): number {
-  const a = Math.min(reg.regionId[i], reg.regionId[j]);
-  const b = Math.max(reg.regionId[i], reg.regionId[j]);
-  if (a === b) return -1;
-  for (const bd of reg.boundaries) if (bd.a === a && bd.b === b) return bd.id;
-  return -1;
+  return boundaryOf(reg, reg.regionId[i], reg.regionId[j]);
 }

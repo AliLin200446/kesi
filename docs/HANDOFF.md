@@ -79,3 +79,57 @@
 - 处理第一轮 REVIEW：2 个 blocker、6 条 should 全部修复（8047d82），re-check 已确认。
 - 处理 re-check 的 nit：齿长上限改为 8；HUD 文案改成「too narrow for one period」；`useImage` 改为 rebuild 成功后才提交画稿和名字，失败时回滚。「两个选项都叫长短戗」留到第 3 阶段合并子类型时处理。
 - tsc、vitest（60 个测试）、vite build 都通过；浏览器里确认真实的戗和勾已生效（测试图 qiang 20758 格、勾 3651 格），面板里已经没有木梳戗。
+
+### [2026-12-18T23:05:00-05:00] review-subagent — REVIEW (Phase 2)
+- Scope：`v2-integration` 上 `git diff c4c1134 b52d9cd`（Phase 2：首屏变暗修复、画布、九宫格、去掉 HUD 的 cm）。只读代码、SPEC、CONTRACT 2.0.2、`src/contracts/index.ts` 和测试。运行：`npx tsc --noEmit` 通过；`npx vitest run` 7 文件 73 测试通过；`npm run build` 通过。另用 scratchpad 里的 vite-node 临时脚本（不在仓库里，`git status` 只有一个本次审查之前就有的 `.gitignore` 改动）测了下面引用的性能和边界数字。
+
+1. **越界** — 问题。
+   - 代码改动都落在 Phase 2 声明的范围里（render / ui / interact / main / weave 的新模块 / contracts），没有新依赖（package.json 无变化）。`craft-constants.ts` 里的 RISE_MAX / POCKET_* 是给第 4 阶段用的，现在没被引用，无害。
+   - [should] `docs/kesi-reference.md:162–176` 新增了 §10「待问传承人」。AGENTS.md「工艺事实」规定改这份文件要用户同意，HANDOFF 里没有同意记录，也没有 Phase 2 的 DONE 条目（见第 6 项）。建议：在 DONE 里注明用户已同意，或者把 §10 移到别的文件。
+2. **契约一致性** — 基本通过，有问题。
+   - 通过：`computeRegions` 按首格扫描序编号，边界按 (a,b) 排序、一对色区一条（regions.ts:64–74）；vEdges = `row*(warps-1)+gap`、hEdges = 下方格子的下标，与 contracts/index.ts:41–44 一致；`applyBoundaryOutlines`（outline-boundary.ts:47–65）、`markSel`（main.ts:265–274）、`handlingAt`（assemble.ts:59–60）对这两种边的解码都对。`previewTechnique` 的签名与 CONTRACT §8 一致，`remapAssignments` 与 §8.1 一致。
+   - [should] 搭梭阈值差 1：CONTRACT.md:106 写「只有长度 **≥** minLength 的缝才搭」，assemble.ts:84–86 把 minLength 当成 `maxSlitLength` 传进去，而 plan.ts:186 用的是 `len > maxSlitLength`。专家面板的文案（main.ts:676「> rows」）跟代码一致，跟契约不一致。失败场景：minLength 4，一条正好 4 行的缝，按契约要搭，实际留缝。建议：二选一改齐，并在 CHANGELOG 记一行。
+   - [should] 图片起稿的 0 号槽不是地色：drawing.ts:108–111 直接用 `kmeansLab` 的调色板，它按 Lab L 从暗到亮排（quantize.ts:8），所以 0 号是最深的颜色。CONTRACT §2.6 / §3.1 和 contracts/index.ts:19 都说「0 号槽 = 地色」，draw-panel.ts:116 的提示也写「ground; the eraser paints this」。失败场景：导入一张照片后用橡皮（main.ts:514 画 0 号），擦出来的是最黑的那种线，不是底色。建议：图片起稿时把最常见的颜色（或边框上最多的颜色）换到 0 号槽，或者给 Drawing 加一个明确的 ground 下标。
+   - [nit] CONTRACT.md:13 的空行把 2.0.1 / 2.0.2 两行和上面的表格断开了，Markdown 里这两行不会显示成表格行。SPEC.md:113 仍写预览「24×16」，CONTRACT 2.0.2 已改成 24×11。
+3. **边界情况** — 有问题。用临时脚本检查了：
+   - [blocker] 撤销以后 `draw.color` 可能超出调色板。main.ts:102–109 的 `restore()` 换回旧的 palette，但不像 `replaceDrawing`（main.ts:209）那样收紧 `draw.color`，draw-panel.ts:108 `setPalette` 也不收紧。失败场景（很常见）：从线架加一根线（main.ts:398–403，`draw.color = 12`）→ ⌘Z 撤销（palette 回到 12 色）→ 继续画：格子写入 12 号，但调色板只有 0–11。之后 `drawingImage` 读到 undefined、调色板纹理读到 0，画布上出现一种不在任何线上的黑色；`paletteCounts` 的 `counts[12]++` 被静默丢弃；勾的「较暗一侧」比较拿到 `undefined`。导入 32 色图片、选 20 号、撤销，也会这样。这破坏了 Drawing 的基本不变量（cells 都是合法的 palette 下标），也违反「颜色都来自色线」。建议：`restore()` 里 `draw.color = Math.min(draw.color, n - 1)` 并 `drawPanel.sync()`；`paintDisc` / `floodFill` 可以加一个下标断言；补一个测试。
+   - [should] 按边界设的搭梭覆盖，碰到勾就只管一半。assemble.ts:57–69 按**原画稿**两侧的色区找边界；勾把轮廓线织进其中一个色区以后，轮廓线和这个色区内部之间多出一条真实的缝，但它两侧在原画稿里属于同一个色区，所以走 `defaultEdge`。实测：6×6 两色竖边，勾宽 1，全局「留缝」，这条边界单独设「搭梭」：原边界那条间隙变成 `110101`（搭了），轮廓内侧那条间隙是 `111111`，一处都没搭。逆光时用户会看到这条边界仍有一条通高的亮缝。建议：轮廓格记住它来自哪条边界，内侧那条缝归同一条边界；补测试。
+   - [should] 勾的颜色和所在一侧组合起来会变成无效操作。outline-boundary.ts:37–42 默认画在较暗的一侧，颜色默认是全调色板最暗的那根线。失败场景：墨 | 月白 的边界，较暗的一侧就是墨区，轮廓用墨画在墨上，画面没有任何变化；但 `outlineCells` 照样计数（实测 4×2 网格：outlineCells 2，格子不变），卡片也显示已应用。九宫格预览用当前两色，也可能看不出区别。建议：轮廓颜色等于所在侧颜色时改画到另一侧（或者换次深色），或者至少不计数、给出提示。
+   - [should] remap 合并时静默丢技法。assemble.ts:132–136 每个旧色区各自选重叠最多的新色区，两个旧色区可能映射到同一个新色区，`move()`（assemble.ts:147–154）后写的覆盖先写的，也不算进 `dropped`。实测：`1 0 1` 两列 1 号色区分别设了 结 和 掼，把中间的 0 涂成 1 以后只剩 掼，dropped = 0，toast 不会出现。边界也一样。建议：冲突时计入 dropped（或者保留先选中的那个），并补测试。
+   - [should，性能] 逐格循环里线性查边界。assemble.ts:65 的 `handlingAt` 对**每个缝格**都执行 `reg.boundaries.find(...)`，即使 `a.edges` 是空的；assemble.ts:143 的 remap 对每条旧边界在新边界里 `find`，是 O(B²)。实测（vite-node，`buildFromDrawing` 空分配，slitMinRun 1）：平滑图片 240×93～480×186 只要 7–25 ms；有纹理的 480×300 图片（±12 噪声，16040 色区 / 24538 边界）build 431 ms + remap 264 ms；强噪声 480×300（49385 色区 / 105788 边界，87567 个缝格）build 5.5 s + remap 4.7 s。画布上每画一笔都会触发 commitDrawing，所以每一笔都卡这么久。建议：`a.edges.size === 0` 时直接用 `defaultEdge`；`computeRegions` 里顺手建一个 `Map<a*R+b, id>`（`regions.ts:79` 的 `boundaryBetween` 也该用它），remap 和 `pick()`（main.ts:245）一起用。
+   - [nit] 一条竖直缝跨过两条边界时，搭梭的阈值按整段算。assemble.ts:80–91 对整张 `rawSlit` 跑 `applyJoins`，再按格子挑结果。实测：左边一整列 0 号，右边 4 行 1 号接 2 行 2 号，0|2 设「搭梭、minLength 3」：0|2 自己只有 2 行，仍在第 4 行被搭（join `000010`），因为整段缝长 6。建议：按边界把缝段切开后再算间隔和阈值。
+   - 通过：1 行、1 列、单格、对角接触不算相邻（drawing.test.ts）；`floodFill` 对同色是空操作，`i - warps` 为负时被跳过（drawing.ts:96–98）；480×300 的 `a*R+b` 远小于 2^53；`warps = 2` 时 `gaps = 1` 的解码正确。
+4. **禁止伪造** — 通过（另有两个 nit）。
+   - 织面上只有勾和留缝 / 搭梭真正织进去了，都从改色后的网格重新推出分段和缝。掼、结和六种戗只记录，`pending` 在 HUD 显示「待织 … woven from phase 3」，toast 也这么说，织面上没有任何假的效果。九宫格里只有 勾 和 长短戗 跑真规则（preview.ts:37–61，长短戗用 `applyQiang` long 模式，测试断言确实出现了齿），其余 7 格 `placeholder: true`，卡片角标「示意」（technique-grid.ts:117–118），说明文字也写清楚了。选中 / 悬停的高亮是 UI 叠加（cloth.frag:481–499），注释里写明了不是织物。
+   - [nit] 绘制过程中，`uploadDraftCells`（main.ts:179–186）把状态纹理的 R 通道换成原画稿，所以落笔期间已织入的勾会消失，松手后重建时再出现。吸管（main.ts:528）读的是原画稿的颜色，不是屏幕上显示的轮廓色。建议：落笔期间只覆盖笔刷碰到的格子，或者在提示里说明画布显示的是织后结果。
+   - [nit] 文案：main.ts:364 长短戗的 toast 写「按色区织入」，长短戗是边界技法；technique-grid.ts:75 写「预览为平纹」，项目里的叫法是「平缂」（SPEC §3）。
+5. **常量出处** — 基本通过，有 nit。
+   - 通过：C10 已做到，HUD 里不再有「≈ cm」（hud.ts:21），`WARPS_PER_CM` 只留在 craft-constants 里，标了 TODO。`DRAW_PALETTE_SIZE`、`MAX_PALETTE_SIZE` 写明是设计选择。12 色和 96 色线架都写明了「设计选择 / 在 Lab 里均匀生成，不是出处」。
+   - [nit] 工艺参数直接写在代码里：preview.ts:47 / 57 用带宽 10、齿长 2，而真正分配的默认值是 `QIANG_BAND_WIDTH_DEFAULT` 12 / `QIANG_TOOTH_LENGTH_DEFAULT` 3，所以预览和以后织出来的不是同一组参数；main.ts:353 掼 `stepWidth: 2`、main.ts:354 结 `bandWidth: 2` 也没有出处。建议：放进 craft-constants，标 TODO: verify，预览用同一组默认值。
+   - [nit] SPEC §5.2 要求每格露出 1–2 个参数（勾：粗细 1–2 经）。现在勾宽只在专家面板里，而且一改就作用于所有边界（main.ts:678–682）。第 3 阶段做卡片参数时一起处理。笔粗「1–5 格」实际是半径 0–4，也就是 1–9 经宽（main.ts:515、draw-panel.ts:12），文案或实现二选一。
+6. **测试与构建** — 通过（另有问题）。
+   - tsc / 73 个测试 / build 都通过。新增的 drawing.test.ts 有手算小网格：色区编号、边界边、勾的宽度和所在侧、全局搭梭和单条覆盖、pending、预览是否为占位、remap 的重编号和丢弃。
+   - [should] 首屏变暗修复没有留下证据。renderer.ts:71–79 在构造函数里给每个 sampler 固定纹理单元，render 前先全部绑定，这个分析是对的：旧代码第一帧的 pass 1 里 usampler `uState` 和 sampler2D `uFarA/uFarB` 都在 0 号单元，按 WebGL2 规则是 GL_INVALID_OPERATION，远景平均值就是黑的。但 SPEC §11.2 第 2 阶段的验收要求「首屏的 bug 能复现，修好后有证据」，仓库里没有测试，没有 `gl.getError()` 检查，HANDOFF 里也没有 DONE 条目和截图。建议：写 DONE 条目（复现步骤、修复前后截图或 getError 读数），可以加一个只在开发时运行的 `getError` 断言。
+   - [should] 没有测试覆盖上面的几个 bug：撤销后调色板下标、勾加单条搭梭覆盖、remap 合并冲突、搭梭阈值 ≥ / >、图片起稿的 0 号槽。main.ts 的 `pick()`、`markSel` 和笔画插值都没有测试，建议把它们抽成纯函数再测。
+   - [nit] 撤销快照（main.ts:89–95）每份都留着一整份 `Regions`（regionId 每格 4 字节加上边数组）。有纹理的画稿乘以 60 步，可能有上百 MB。`restore()`（main.ts:108）在网格尺寸变化时不重新适配相机，画面名称也不恢复。
+
+**Blockers to fix before merge**
+1. main.ts:102–109（还有 draw-panel.ts:108）— 撤销或重做以后要把 `draw.color` 收紧到调色板范围内，否则会把不存在的颜色下标写进画稿（第 3 项）。
+
+**Strongly recommended in the same pass (should)**：勾加单条搭梭覆盖只管一半（assemble.ts:57–69）；勾画在最暗色区时是无效操作（outline-boundary.ts:37–42）；remap 合并时静默丢技法（assemble.ts:132–154）；逐格 `boundaries.find`，最坏 5.5 s（assemble.ts:65、143）；搭梭阈值 ≥ / > 与契约不一致；图片起稿 0 号槽不是地色；补 DONE 条目和首屏证据；kesi-reference 的改动要有用户同意记录；以上都补测试。
+
+### [2026-12-18T23:40:00-05:00] claude — DONE (Phase 2, after REVIEW)
+- 首屏变暗：根因是第一帧所有 sampler 默认都在 unit 0，uint 的 `uState` 和 float 的 `uFarA/uFarB` 撞在同一单元 → `GL_INVALID_OPERATION`，远场 pass 被丢掉，脏标记驱动的渲染之后不再重画。修法（`renderer.ts`）：构造时把每个 sampler 固定到自己的单元（`SAMPLER_UNITS`），每次画之前把所有单元绑好（pass 1 时 far 纹理解绑），纹理创建、上传和生成 mipmap 都在不被采样的 `SCRATCH_UNIT` 7 上做。证据（本地 localhost:5261 新开页面，脚本读像素）：修前 首帧均值 58 / 重画 153，`getError` 1282；修后 首帧 = 重画（织面 182 / 182，画稿模式 611），`getError` 0，控制台无新的 GL 警告。WebGL 不在 vitest 里，没有自动化测试，证据就是这组读数和截图。
+- REVIEW (Phase 2) 处理：
+  - Blocker 撤销后画笔颜色越界：`restore()` 夹紧 `draw.color`，尺寸变化时重新适配视图；快照不再保存 Regions（恢复时重算）。
+  - Should 1 搭梭覆盖只管一半：`applyBoundaryOutlines` 返回 `owner`（勾线格属于哪条边界），色区内部由勾线造成的缝按 owner 找边界设置。测试覆盖。
+  - Should 2 墨勾墨：默认侧的颜色若等于勾线色，勾线改到另一侧。测试覆盖。
+  - Should 3 合并色区静默丢技法：重映射按旧 id 从小到大，目标已占用则丢弃并计数（toast 会报）。测试覆盖。
+  - Should 4 性能：`boundaryOf` 用按 Regions 缓存的 pair→id 表；无单条覆盖时跳过查找。480×300 全随机噪声（258k 条边界、200 个覆盖）：build 79 ms、remap 99 ms（审查测得 5.5 s + 4.7 s）。
+  - Should 5 搭梭阈值差一：按契约 `length ≥ minLength`，传给 `applyJoins` 的是 `minLength − 1`；专家面板文案改「≥」。测试覆盖。
+  - Should 6 导入图片 0 号是最暗色：用量最多的色换到 0 号作底色。测试覆盖。
+  - Should 7 证据：见上条。
+  - Should 8 `kesi-reference.md` §10：来源是 Ali 的决定消息（「三个容差常量写进 craft-constants 并 TODO: verify，同时写进 kesi-reference 的『待问传承人』清单」，结、掼宽、合花、同色优先等列为待核实）。若 Ali 认为其中某些条目超出授权，按她的意见删。
+  - Should 9 测试：新增 `src/interact/pick.ts`（从 main 抽出的 `pickAt` / `markSelection`）和 `strokeCells`，加 `pick.test.ts` 与 6 个回归测试，共 82 个测试通过。
+  - Nit 已改：长短戗 toast 改为「这条边界」；「平纹」→「平缂」；预览用与指派相同的 戗带 / 齿长 默认值；掼 `stepWidth`、结 `bandWidth` 移入 craft-constants 并标 TODO: verify；勾宽改为九宫格里按边界设置（专家面板只留新勾默认宽）；笔径文案写明「1 = 一格，n = 半径 n−1」；CHANGELOG 表格空行、SPEC 的 24×16 已修。
+  - Nit 未改（记入第 3 阶段）：跨两条边界的缝按整段长度判阈值；画笔拖动中暂时看不到已织入的勾线；吸管取画稿色而非勾线色。

@@ -10,10 +10,13 @@ import { attachImageDrop, pickImage } from './interact/image-input';
 import { Renderer, type SilkParams, type ViewOptions } from './render/renderer';
 import { DrawPanel, type DrawUI } from './ui/draw-panel';
 import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
-import { CARDS, TechniqueGrid, type CardDef, type Selection } from './ui/technique-grid';
+import { CARDS, TechniqueGrid, type CardDef } from './ui/technique-grid';
+import { markSelection, pickAt, sameSelection, type Selection } from './interact/pick';
 import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild } from './weave/assemble';
 import { packStateTexture } from './weave/build';
 import {
+  GUAN_STEP_WIDTH_DEFAULT,
+  JIE_BAND_WIDTH_DEFAULT,
   JOIN_INTERVAL_DEFAULT,
   MAX_PALETTE_SIZE,
   MAX_ROWS,
@@ -27,7 +30,7 @@ import {
   SLIT_WIDTH_DEFAULT,
   WARP_COLOR_SRGB,
 } from './weave/craft-constants';
-import { createDrawing, demoCloud, drawingFromImage, floodFill, paintDisc } from './weave/drawing';
+import { createDrawing, demoCloud, drawingFromImage, floodFill, paintDisc, strokeCells } from './weave/drawing';
 import { computeRegions } from './weave/regions';
 import { gridSize, type RGBAImage } from './weave/resample';
 import { darkestIndex, paletteToLab } from './weave/techniques';
@@ -41,8 +44,8 @@ const renderer = new Renderer(canvas);
 const expert = {
   slitMinRun: SLIT_MIN_RUN_DEFAULT,
   joinInterval: JOIN_INTERVAL_DEFAULT,
-  joinMinLength: 0, // 0 = join every slit; > 0 = only slits longer than this
-  outlineWidth: OUTLINE_WIDTH_DEFAULT as 1 | 2,
+  joinMinLength: 0, // 0 = join every slit; > 0 = only slits at least this many rows long (CONTRACT §3.3)
+  outlineWidth: OUTLINE_WIDTH_DEFAULT as 1 | 2, // for newly applied outlines
   warps: 240,
   rows: 150,
   imageColours: MAX_PALETTE_SIZE,
@@ -86,13 +89,14 @@ const cam: Camera = { cx: 0, cy: 0, scale: 1 };
 let dirty = true;
 
 // ---- Undo: whole-drawing snapshots (cells are small: ≤ 480×300 bytes) ----
-type Snap = { d: Drawing; a: Assignments; r: Regions };
+// Regions are recomputed on restore instead of stored (they can be large).
+type Snap = { d: Drawing; a: Assignments };
 const undoStack: Snap[] = [];
 const redoStack: Snap[] = [];
 const UNDO_MAX = 60;
 const cloneDrawing = (d: Drawing): Drawing => ({ ...d, palette: d.palette.slice(), cells: d.cells.slice(), source: d.source });
 const cloneAssign = (a: Assignments): Assignments => ({ ...a, regions: new Map(a.regions), boundaries: new Map(a.boundaries), edges: new Map(a.edges) });
-const snap = (): Snap => ({ d: cloneDrawing(drawing), a: cloneAssign(assignments), r: regions });
+const snap = (): Snap => ({ d: cloneDrawing(drawing), a: cloneAssign(assignments) });
 function pushUndo(s: Snap = snap()): void {
   undoStack.push(s);
   if (undoStack.length > UNDO_MAX) undoStack.shift();
@@ -100,12 +104,16 @@ function pushUndo(s: Snap = snap()): void {
   drawPanel.setHistory(true, false);
 }
 function restore(s: Snap): void {
+  const resized = s.d.warps !== drawing.warps || s.d.rows !== drawing.rows;
   drawing = s.d;
   assignments = s.a;
-  regions = s.r;
+  regions = computeRegions(drawing.cells, drawing.warps, drawing.rows);
   selection = hover = null;
+  // The restored palette may be shorter (an added thread undone): never keep
+  // a brush colour that is not on it.
+  draw.color = Math.min(draw.color, drawing.palette.length / 3 - 1);
   drawPanel.setPalette(drawing.palette);
-  rebuild(false);
+  rebuild(resized);
 }
 function undo(): void {
   const s = undoStack.pop();
@@ -226,58 +234,16 @@ function cellAt(e: PointerEvent | MouseEvent): { w: number; r: number; fx: numbe
 /** Region under the pointer, or a boundary when the pointer is near a cell edge between regions. */
 function pick(e: PointerEvent | MouseEvent): Selection {
   const c = cellAt(e);
-  if (!c) return null;
-  const W = drawing.warps;
-  const i = c.r * W + c.w;
-  const id = regions.regionId[i];
-  const EDGE = 0.34; // fraction of a cell that counts as "on the edge"
-  const cand: [number, number][] = [];
-  if (c.w > 0) cand.push([c.fx, i - 1]);
-  if (c.w + 1 < W) cand.push([1 - c.fx, i + 1]);
-  if (c.r > 0) cand.push([c.fy, i - W]);
-  if (c.r + 1 < drawing.rows) cand.push([1 - c.fy, i + W]);
-  cand.sort((p, q) => p[0] - q[0]);
-  for (const [d, j] of cand) {
-    if (d > EDGE) break;
-    const o = regions.regionId[j];
-    if (o === id) continue;
-    const lo = Math.min(o, id), hi = Math.max(o, id);
-    const b = regions.boundaries.find((x) => x.a === lo && x.b === hi);
-    if (b) return { kind: 'boundary', id: b.id };
-  }
-  return { kind: 'region', id };
+  return c ? pickAt(regions, drawing.warps, drawing.rows, c.w, c.r, c.fx, c.fy) : null;
 }
-
-const sameSel = (a: Selection, b: Selection) => a === b || (!!a && !!b && a.kind === b.kind && a.id === b.id);
+const sameSel = sameSelection;
 
 // ---- Highlight mask ----
-function markSel(mask: Uint8Array, s: Selection, v: number): void {
-  if (!s) return;
-  const W = drawing.warps;
-  if (s.kind === 'region') {
-    for (let i = 0; i < mask.length; i++) if (regions.regionId[i] === s.id && mask[i] < v) mask[i] = v;
-    return;
-  }
-  const b = regions.boundaries[s.id];
-  if (!b) return;
-  const gaps = W - 1;
-  const set = (i: number) => { if (mask[i] < v) mask[i] = v; };
-  for (const e of b.vEdges) {
-    const r = Math.floor(e / gaps);
-    const i = r * W + (e - r * gaps);
-    set(i);
-    set(i + 1);
-  }
-  for (const e of b.hEdges) {
-    set(e);
-    set(e + W);
-  }
-}
 function uploadHilite(): void {
   const mask = new Uint8Array(drawing.warps * drawing.rows);
   if (stage === 'tech') {
-    markSel(mask, hover, 128);
-    markSel(mask, selection, 255);
+    markSelection(mask, regions, drawing.warps, hover, 128);
+    markSelection(mask, regions, drawing.warps, selection, 255);
   }
   renderer.uploadHilite(mask, drawing.warps, drawing.rows);
   dirty = true;
@@ -350,8 +316,8 @@ function onCard(card: CardDef): void {
     const dark = darkestIndex(lab());
     let t: RegionTechnique | null = null;
     if (!active) {
-      if (card.key === 'guan') t = { kind: 'guan', colors: [nb, r.color], stepWidth: 2, from: 'all', bias: [0, 0] };
-      else if (card.key === 'jie') t = { kind: 'jie', color: dark, bandWidth: 2 };
+      if (card.key === 'guan') t = { kind: 'guan', colors: [nb, r.color], stepWidth: GUAN_STEP_WIDTH_DEFAULT, from: 'all', bias: [0, 0] };
+      else if (card.key === 'jie') t = { kind: 'jie', color: dark, bandWidth: JIE_BAND_WIDTH_DEFAULT };
       else if (card.key === 'baoxin') t = { kind: 'qiang', sub: 'baoxin', edgeColor: nb, coreColor: r.color, depth: QIANG_BAND_WIDTH_DEFAULT, tooth: QIANG_TOOTH_LENGTH_DEFAULT };
     }
     if (t) assignments.regions.set(selection.id, t);
@@ -361,7 +327,7 @@ function onCard(card: CardDef): void {
   if (!active && card.key !== 'outline' && card.key !== 'changduan') {
     toast(`${card.zh} 已记录；织造规则在第 3 阶段实现 · recorded, woven from phase 3`);
   } else if (!active && card.key === 'changduan') {
-    toast('长短戗 已记录；按色区织入在第 3 阶段 · recorded, woven into the cloth from phase 3');
+    toast('长短戗 已记录；织入这条边界在第 3 阶段 · recorded, woven into this boundary from phase 3');
   }
 }
 function updateGrid(): void {
@@ -374,6 +340,9 @@ function updateGrid(): void {
     active: activeKeys(),
     defaultEdge: assignments.defaultEdge.kind,
     override: ov ? ov.kind : 'default',
+    outlineWidth: selection?.kind === 'boundary'
+      ? ((assignments.boundaries.get(selection.id) ?? []).find((t) => t.kind === 'outline') as { width: 1 | 2 } | undefined)?.width ?? null
+      : null,
   });
 }
 const joinEdge = () => ({ kind: 'join' as const, interval: expert.joinInterval, ...(expert.joinMinLength > 0 ? { minLength: expert.joinMinLength } : {}) });
@@ -426,6 +395,14 @@ const grid = new TechniqueGrid(left, {
     pushUndo();
     if (k === 'default') assignments.edges.delete(selection.id);
     else assignments.edges.set(selection.id, k === 'slit' ? { kind: 'slit' } : joinEdge());
+    rebuild(false);
+  },
+  onOutlineWidth: (w) => {
+    if (selection?.kind !== 'boundary') return;
+    const list = assignments.boundaries.get(selection.id);
+    if (!list) return;
+    pushUndo();
+    assignments.boundaries.set(selection.id, list.map((t) => (t.kind === 'outline' ? { ...t, width: w } : t)));
     rebuild(false);
   },
   onClearSelection: () => {
@@ -548,18 +525,7 @@ canvas.addEventListener('pointermove', (e) => {
   const c = cellAt(e);
   if (stroke && c) {
     // Fill the gap between pointer events so fast strokes stay continuous.
-    const dw = c.w - stroke.w, dr = c.r - stroke.r;
-    const n = Math.max(Math.abs(dw), Math.abs(dr), 1);
-    // Steps are 4-connected (never a bare diagonal), so a 1-cell line stays
-    // one region instead of a chain of cells touching only at corners.
-    let pw = stroke.w, pr = stroke.r;
-    for (let k = 1; k <= n; k++) {
-      const w = Math.round(stroke.w + (dw * k) / n), r = Math.round(stroke.r + (dr * k) / n);
-      if (w !== pw && r !== pr) applyTool(w, pr);
-      applyTool(w, r);
-      pw = w;
-      pr = r;
-    }
+    for (const [w, r] of strokeCells(stroke.w, stroke.r, c.w, c.r)) applyTool(w, r);
     stroke.w = c.w;
     stroke.r = c.r;
     uploadDraftCells();
@@ -673,13 +639,10 @@ const reJoin = () => {
   later();
 };
 fEdge.add(expert, 'joinInterval', 2, 24, 1).name('搭梭间隔 interval').onChange(reJoin);
-fEdge.add(expert, 'joinMinLength', 0, 80, 1).name('只搭长缝 > rows (0 = all)').onChange(reJoin);
+fEdge.add(expert, 'joinMinLength', 0, 80, 1).name('只搭长缝 ≥ rows (0 = all)').onChange(reJoin);
 const fTech = gui.addFolder('技法 techniques');
-fTech.add(expert, 'outlineWidth', { '1': 1, '2': 2 }).name('勾宽 outline width').onChange(() => {
-  for (const [k, list] of assignments.boundaries)
-    assignments.boundaries.set(k, list.map((t) => (t.kind === 'outline' ? { ...t, width: expert.outlineWidth } : t)));
-  later();
-});
+// Default for newly applied outlines; each boundary's own width is on the 九宫格 panel.
+fTech.add(expert, 'outlineWidth', { '1': 1, '2': 2 }).name('新勾默认宽 new outline width');
 const fCanvas = gui.addFolder('画布 canvas');
 fCanvas.add(expert, 'warps', 40, MAX_WARPS, 1).name('经数 warps (new / import)');
 fCanvas.add(expert, 'rows', 20, MAX_ROWS, 1).name('纬数 rows (new)');
