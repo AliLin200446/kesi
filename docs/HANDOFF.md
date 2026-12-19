@@ -19,3 +19,11 @@
 - Should / limitation: a clipped band's junction with its untouched exterior can also retain or create a real slit. The test with t=1 and bandWidth=6 explicitly demonstrates the residual exterior seam while verifying the complete-period interior. It is impossible to promise both exact endpoint ratios and no boundary against an immutable exterior. The existing planner must process these seams normally.
 - Boundary checks: off/disabled identity copies; no input mutation; deterministic outputs; one colour, 32 colours, one row, one column, empty grid, 300 rows (including row 256), extreme aspect ratios, narrow/clipped bands, strict/inclusive Delta E, three-component Lab projection, finite edge-segment corner distances, exact ASCII teeth, comb monotonicity, and outline width/orientation/clipping. Invalid dimensions, indices, nonfinite data and options throw RangeError. Duplicate Lab centres are skipped by qiang because their projection direction is undefined.
 - Ownership check: no edits to build.ts, main.ts, render/, ui/, README.md or existing weave implementation/tests. All output appearance is derived solely from colour choices and masks; no DOM, WebGL, random numbers or screen-space effects.
+
+### [2026-12-18T22:09:34-05:00] codex — REVIEW
+
+- 分支：`phase4-qiang-outline`，代码基线 `df3dbfd`；只读对照 `phase4-integration@43ddf18` 和线上页面，未切换或修改其他工作树。
+- 做了什么：分析75.383秒无音轨录屏，抽取全局1fps及关键片段4fps共233帧，记录源PTS；写入 `docs/VIDEO-ANALYSIS.md` 与 `ref/kesi/NOTES.md`。本轮仅文档与证据文件，没有修改代码、依赖、参数、测试或部署，也未提交或推送素材。
+- P0条目：**P0-01 交叉点的交替上下遮挡缺失**。视频21.017秒 `pass_008.jpg` 与32.508秒 `turn_beat_014.jpg` 显示去回程由不同组经线遮挡梭体。`cloth.frag:210,272,279–288` 在内部交叉中心有 `hWeft >= 0.6*rz > hWarp=0.24*rz`，只改变起伏而未交换前后层。建议先修规则驱动的几何/遮挡，用低密度诊断片核验正反面；不靠亮暗蒙版补画。此项M；初步可沿用位布局，新增工序状态另走契约review。
+- 对方需要知道的：视频清楚显示局部色区进度、往返引纬和随后反复压纬；建议后续独立表示pick、工作线身份、未压实与已完成状态，不能把row段数当物理梭子数量。线上可见Phase 3功能；集成分支技法仍为identity stub，规则分支未接入build，不能混称当前上线效果。
+- 未解决的：按用户要求运行 `git log --all --oneline -- docs/SPEC.md AGENTS.md src/contracts` 无记录，两个worktree也无这些文件或 `docs/kesi-reference.md`。用户允许先交付、原文到位后补核。SPEC映射表及“掼／结”定义均标“无法核对”；视频不足以判断戗、勾、搭梭细节、真丝光泽与真实生产速度。0秒显示1.5×，12秒显示2×，计数与速度换算须区别录屏时间和原片时间。
