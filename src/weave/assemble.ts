@@ -1,27 +1,62 @@
 /**
  * v2 pipeline from a Drawing and the user's technique assignments to the
- * WeaveState the renderer shows (SPEC §6.2). Phase 2 scope:
- *  - implemented: 勾 per boundary; slit / join per boundary (global switch
- *    plus per-boundary overrides, decision C4);
- *  - recorded but not woven yet: 掼, 结, the six 戗 (phase 3 rules). They are
- *    reported in `pending` so the UI can say so instead of pretending.
+ * WeaveState the renderer shows (SPEC §6.2):
+ *   region techniques (掼) → boundary 戗 → 勾 on top → segments → slits
+ *   (every row counts) → joins per boundary.
+ * Priority 勾 > 戗 > 掼 > 平缂 follows from that order.
+ *  - woven: 勾, 掼, 长短戗, 木梳戗, 凤尾戗; slit / join per boundary.
+ *  - recorded but not woven yet (SPEC §11.1 puts them after the MVP): 结,
+ *    包心戗, 虚实戗, 合花戗. They are listed in `pending` so the UI says so.
  */
 import type { Assignments, BoundaryTechnique, Drawing, EdgeHandling, Regions } from '../contracts';
 import type { BuildResult } from './build';
+import { applyGuan } from './guan';
 import { applyBoundaryOutlines } from './outline-boundary';
 import { applyJoinFlags, applyJoins, applySlitFlags, computeSegments, countMask, detectSlits, planStats } from './plan';
+import { applyBoundaryQiang, type BoundaryQiang } from './qiang-boundary';
 import { boundaryOf, computeRegions } from './regions';
 import { createState, FLAG_TECHNIQUE_MASK, Technique } from './state';
+import { paletteToLab } from './techniques';
+
+/** Per-cell technique, TechLayer R codes (CONTRACT §5.2). */
+export const TECH_FLAT = 0;
+export const TECH_OUTLINE = 1;
+export const TECH_QIANG = 2;
+export const TECH_GUAN = 4;
+
+/** Counts as defined in SPEC §6.6 / CONTRACT §4.5 (the part phase 3 can compute). */
+export interface DrawingCounts {
+  /** 引纬次数: one-way passes = segments × 2. */
+  picks: number;
+  segments: number;
+  /** Distinct slits at least slitMinRun rows long. */
+  slits: number;
+  /** All slit gap-cells (not filtered by slitMinRun). */
+  slitCells: number;
+  longestSlit: number;
+  joins: number;
+  colours: number;
+  outlineCells: number;
+  qiangCells: number;
+  qiangFallback: number;
+  guanCells: number;
+}
 
 export interface DrawingBuild extends BuildResult {
   regions: Regions;
-  /** Assignments that are recorded but whose rules arrive in phase 3. */
+  /** Assignments recorded but not woven yet. */
   pending: { regions: number[]; boundaries: number[] };
+  /** TechLayer R per cell: which technique produced the cell's colour. */
+  techKind: Uint8Array;
+  counts: DrawingCounts;
 }
 
 export interface AssembleOptions {
+  /** Shortest slit that is counted (SPEC §6.3). Light passes through every slit cell regardless. */
   slitMinRun: number;
 }
+
+const WOVEN_QIANG = new Set(['changduan', 'mushu', 'fengwei']);
 
 export function emptyAssignments(defaultEdge: EdgeHandling = { kind: 'slit' }): Assignments {
   return { regions: new Map(), boundaries: new Map(), edges: new Map(), defaultEdge, seed: 1 };
@@ -32,35 +67,68 @@ export function buildFromDrawing(d: Drawing, a: Assignments, opt: AssembleOption
   const { warps, rows } = d;
   const reg = regions ?? computeRegions(d.cells, warps, rows);
 
-  const outlines = new Map<number, Extract<BoundaryTechnique, { kind: 'outline' }>>();
+  const n = warps * rows;
+  const cells = d.cells.slice();
+  const techKind = new Uint8Array(n);
+  const owner = new Int32Array(n).fill(-1);
+  const pendingR: number[] = [];
   const pendingB: number[] = [];
+
+  // 1. Region techniques.
+  let guanCells = 0;
+  for (const [rid, t] of a.regions) {
+    if (!reg.regions[rid]) continue;
+    if (t.kind === 'guan') {
+      applyGuan(cells, reg, warps, rows, d.cellAspect, rid, t);
+      for (let i = 0; i < n; i++) if (reg.regionId[i] === rid) techKind[i] = TECH_GUAN;
+      guanCells += reg.regions[rid].cellCount;
+    } else if (t.kind !== 'flat') pendingR.push(rid);
+  }
+
+  // 2. Boundary 戗, teeth coloured from the grid after step 1.
+  const lab = paletteToLab(d.palette);
+  const L = (c: number) => lab[c * 3];
+  const base = cells.slice();
+  let qiangFallback = 0;
+  const outlines = new Map<number, Extract<BoundaryTechnique, { kind: 'outline' }>>();
   for (const [bid, list] of a.boundaries) {
+    if (!reg.boundaries[bid]) continue;
     for (const t of list) {
       if (t.kind === 'outline') outlines.set(bid, t);
-      else if (!pendingB.includes(bid)) pendingB.push(bid);
+      else if (WOVEN_QIANG.has(t.sub)) {
+        qiangFallback += applyBoundaryQiang(base, cells, reg, warps, rows, L, bid, t as BoundaryQiang, a.seed, techKind, owner).fallback;
+      } else if (!pendingB.includes(bid)) pendingB.push(bid);
     }
   }
-  const pendingR = [...a.regions].filter(([, t]) => t.kind !== 'flat').map(([id]) => id);
 
-  const ol = applyBoundaryOutlines(d.cells, warps, rows, d.palette, reg, outlines);
+  // 3. 勾 on top.
+  const ol = applyBoundaryOutlines(cells, warps, rows, d.palette, reg, outlines);
+  for (let i = 0; i < n; i++)
+    if (ol.outline[i]) {
+      techKind[i] = TECH_OUTLINE;
+      owner[i] = ol.owner[i];
+    }
   const state = createState(warps, rows, d.cellAspect, d.palette, ol.cells);
-  for (let i = 0; i < ol.outline.length; i++) if (ol.outline[i]) state.flags[i] = (state.flags[i] & ~FLAG_TECHNIQUE_MASK) | Technique.Outline;
+  for (let i = 0; i < n; i++) if (ol.outline[i]) state.flags[i] = (state.flags[i] & ~FLAG_TECHNIQUE_MASK) | Technique.Outline;
 
   const seg = computeSegments(state.color, warps, rows);
   state.segments = seg.segments;
   state.segmentIndex = seg.segmentIndex;
-  const rawSlit = detectSlits(state.color, warps, rows, opt.slitMinRun);
+  // Every row in which a gap is a colour boundary is a physical slit (SPEC
+  // §6.3): staircase steps, 掼 level changes and 戗 tooth tips included.
+  const rawSlit = detectSlits(state.color, warps, rows, 1);
 
   // Slit / join per boundary. A slit gap-cell between two ORIGINAL regions
   // belongs to their boundary. A slit inside one original region was made by
-  // an outline: it belongs to the boundary that outline cell came from.
+  // a 戗 tooth or a 勾 stroke: it belongs to that cell's boundary (`owner`).
+  // Level changes inside a 掼 region have no boundary and use the default.
   const gaps = Math.max(0, warps - 1);
   const handlingAt = (k: number): EdgeHandling => {
     if (a.edges.size === 0) return a.defaultEdge;
     const r = Math.floor(k / gaps);
     const i = r * warps + (k - r * gaps);
     let bid = boundaryOf(reg, reg.regionId[i], reg.regionId[i + 1]);
-    if (bid < 0) bid = ol.owner[i] >= 0 ? ol.owner[i] : ol.owner[i + 1];
+    if (bid < 0) bid = owner[i] >= 0 ? owner[i] : owner[i + 1];
     return (bid >= 0 && a.edges.get(bid)) || a.defaultEdge;
   };
   const variants = new Map<string, { slit: Uint8Array; join: Uint8Array }>();
@@ -93,20 +161,46 @@ export function buildFromDrawing(d: Drawing, a: Assignments, opt: AssembleOption
 
   const counts = new Uint32Array(state.paletteSize);
   for (let i = 0; i < state.color.length; i++) counts[state.color[i]]++;
+  const stats = planStats(state, slit);
+  const qiangCells = countKind(techKind, TECH_QIANG);
+  const outlineCells = countMask(ol.outline);
+  let segments = 0;
+  for (const row of state.segments) segments += row.length;
+  const joinCount = countMask(join);
   return {
     state,
     slit,
     join,
-    joinCount: countMask(join),
-    qiangCells: 0,
-    qiangFallbackCells: 0,
-    outlineCells: countMask(ol.outline),
-    stats: planStats(state, slit),
+    joinCount,
+    qiangCells,
+    qiangFallbackCells: qiangFallback,
+    outlineCells,
+    stats,
     paletteCounts: counts,
     timings: { plan: performance.now() - t0 },
     regions: reg,
     pending: { regions: pendingR, boundaries: pendingB },
+    techKind,
+    counts: {
+      picks: segments * 2,
+      segments,
+      slits: stats.slitLengths.filter((len) => len >= opt.slitMinRun).length,
+      slitCells: stats.slitCells,
+      longestSlit: stats.slitLengths.reduce((m, len) => Math.max(m, len), 0),
+      joins: joinCount,
+      colours: counts.reduce((m, c) => m + (c > 0 ? 1 : 0), 0),
+      outlineCells,
+      qiangCells,
+      qiangFallback,
+      guanCells,
+    },
   };
+}
+
+function countKind(kind: Uint8Array, k: number): number {
+  let c = 0;
+  for (const v of kind) if (v === k) c++;
+  return c;
 }
 
 /**

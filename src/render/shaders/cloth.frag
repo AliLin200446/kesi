@@ -72,11 +72,11 @@ const vec3 BG = vec3(0.0012, 0.0012, 0.0014);
 const vec3 GAP = vec3(0.004, 0.0035, 0.003); // seen through the cloth: the dark loom behind
 const vec3 SLIT_MARK = vec3(0.95, 0.10, 0.06);
 const float WARP_R = 0.3;      // warp half-width, warp pitches
-const float CLOSED_GAP = 0.04; // a boundary that is not a slit: wefts packed tight
+const float CLOSED_GAP = 0.04; // a joined boundary (搭梭): wefts packed against the shared warp
 const float SILK_TRANS = 0.16; // weft transmission at its thinnest (backlight)
 
 // Gap kinds: what is seen where there is no weft.
-const int GAP_CLOSED = 0;  // short colour boundary, packed tight
+const int GAP_CLOSED = 0;  // closed by a join (搭梭): the two colours share a warp
 const int GAP_SLIT = 1;    // open slit
 const int GAP_OPEN = 2;    // selvedge / unwoven: nothing but warp
 const int GAP_SEAM = 3;    // between two picks
@@ -166,6 +166,13 @@ int turnLeft(int k, int ppr) {
   return k > 0 ? END_U_DOWN : END_CAP;
 }
 
+// Cell state in the A channel (CONTRACT §5.1): 0 unwoven, 1 laid (weft in,
+// not yet beaten), 2 beaten. A laid weft lies loose: it fills less of its
+// pick height, so the warp shows between picks. Visual choice, not measured.
+const uint CELL_LAID = 1u;
+const float LAID_FILL = 0.55;
+float gFill = 1.0;   // set per sample in sampleCloth
+
 // ---------- silk ----------
 struct Shade { vec3 A; vec3 B; };
 
@@ -213,7 +220,7 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
 
   // --- weft tube: find the across-coordinate a in [-1, 1] ---
   float rz = uRelief * 0.5 * pickH;
-  float tr = 0.5 * pickH * uWeftFill;         // tube half-width
+  float tr = 0.5 * pickH * uWeftFill * gFill;  // tube half-width
   float Rc = 0.5 * pickH;                     // U-turn centre-line radius
   bool inWeft = pk.weft && fx >= pk.xL && fx <= pk.xR;
   // Direction of travel: even picks go right, odd picks come back left.
@@ -397,6 +404,7 @@ vec3 sampleCloth(vec2 cellF, float detail) {
   uvec4 sl = c.x > 0 ? texelFetch(uState, c - ivec2(1, 0), 0) : uvec4(255u, 0u, 0u, 0u);
   uvec4 sr = c.x + 1 < W ? texelFetch(uState, c + ivec2(1, 0), 0) : uvec4(255u, 0u, 0u, 0u);
   bool woven = st.a != 0u;
+  gFill = st.a == CELL_LAID ? LAID_FILL : 1.0;
   bool endL = sl.a == 0u || sl.r != st.r;
   bool endR = sr.a == 0u || sr.r != st.r;
   int ppr = int(uPicksPerRow);
@@ -410,8 +418,10 @@ vec3 sampleCloth(vec2 cellF, float detail) {
   Pick pk = continuing(woven);
   if (woven && endR) {
     bool selv = sr.a == 0u;
-    bool slit = (st.g & FLAG_SLIT_RIGHT) != 0u;
     bool join = (st.g & FLAG_JOIN_RIGHT) != 0u;
+    // Every colour boundary in a row is a physical slit unless a join closes
+    // it (SPEC §6.3): there is no "short boundary packed tight" case.
+    bool slit = (st.g & FLAG_SLIT_RIGHT) != 0u || !join;
     if (!(join && even)) {                   // even picks of a join cross over
       pk.xR = selv ? wrapTip : 1.0 - (slit ? halfSlit : halfClosed);
       pk.endR = join ? END_CAP : turnRight(k, ppr);
@@ -420,8 +430,8 @@ vec3 sampleCloth(vec2 cellF, float detail) {
   }
   if (woven && endL) {
     bool selv = sl.a == 0u;
-    bool slit = (st.g & FLAG_SLIT_LEFT) != 0u;
     bool join = (st.g & FLAG_JOIN_LEFT) != 0u;
+    bool slit = (st.g & FLAG_SLIT_LEFT) != 0u || !join;
     if (join && even) {
       // 搭梭: the left colour wraps this cell's warp on this pick.
       if (fx < wrapTip + halfClosed) {

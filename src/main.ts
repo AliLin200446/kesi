@@ -15,6 +15,7 @@ import { markSelection, pickAt, sameSelection, type Selection } from './interact
 import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild } from './weave/assemble';
 import { packStateTexture } from './weave/build';
 import {
+  GUAN_LEVELS_DEFAULT,
   GUAN_STEP_WIDTH_DEFAULT,
   JIE_BAND_WIDTH_DEFAULT,
   JOIN_INTERVAL_DEFAULT,
@@ -32,6 +33,8 @@ import {
 } from './weave/craft-constants';
 import { createDrawing, demoCloud, drawingFromImage, floodFill, paintDisc, strokeCells } from './weave/drawing';
 import { computeRegions } from './weave/regions';
+import { guanDefaultColors } from './weave/guan';
+import { CELL_BEATEN, CELL_LAID, CELL_UNWOVEN } from './weave/state';
 import { gridSize, type RGBAImage } from './weave/resample';
 import { darkestIndex, paletteToLab } from './weave/techniques';
 
@@ -153,9 +156,10 @@ function rebuild(refit: boolean): boolean {
     return false;
   }
   build = b;
-  renderer.uploadState(b.state, packStateTexture(b.state));
+  if (progressRow >= 0) progressRow = Math.min(progressRow, b.state.rows - 1);
+  uploadWithProgress();
   renderer.uploadSource(drawingImage(drawing));
-  renderStats(b);
+  renderStats(b, expert.slitMinRun);
   uploadHilite();
   updateGrid();
   if (refit) Object.assign(cam, fit());
@@ -316,7 +320,7 @@ function onCard(card: CardDef): void {
     const dark = darkestIndex(lab());
     let t: RegionTechnique | null = null;
     if (!active) {
-      if (card.key === 'guan') t = { kind: 'guan', colors: [nb, r.color], stepWidth: GUAN_STEP_WIDTH_DEFAULT, from: 'all', bias: [0, 0] };
+      if (card.key === 'guan') t = { kind: 'guan', colors: guanDefaultColors(lab(), nb, r.color, GUAN_LEVELS_DEFAULT), stepWidth: GUAN_STEP_WIDTH_DEFAULT, from: 'all', bias: [0, 0] };
       else if (card.key === 'jie') t = { kind: 'jie', color: dark, bandWidth: JIE_BAND_WIDTH_DEFAULT };
       else if (card.key === 'baoxin') t = { kind: 'qiang', sub: 'baoxin', edgeColor: nb, coreColor: r.color, depth: QIANG_BAND_WIDTH_DEFAULT, tooth: QIANG_TOOTH_LENGTH_DEFAULT };
     }
@@ -324,12 +328,12 @@ function onCard(card: CardDef): void {
     else assignments.regions.delete(selection.id);
   }
   rebuild(false);
-  if (!active && card.key !== 'outline' && card.key !== 'changduan') {
-    toast(`${card.zh} 已记录；织造规则在第 3 阶段实现 · recorded, woven from phase 3`);
-  } else if (!active && card.key === 'changduan') {
-    toast('长短戗 已记录；织入这条边界在第 3 阶段 · recorded, woven into this boundary from phase 3');
+  if (!active && PENDING_CARDS.has(card.key)) {
+    toast(`${card.zh} 已记录；在投稿保底线之后实现 · recorded; woven after the MVP`);
   }
 }
+/** Cards whose rules come after the MVP (SPEC §11.1): recorded, not woven. */
+const PENDING_CARDS = new Set(['jie', 'baoxin', 'xushi', 'hehua']);
 function updateGrid(): void {
   const ov = selection?.kind === 'boundary' ? assignments.edges.get(selection.id) : undefined;
   grid.update({
@@ -343,6 +347,13 @@ function updateGrid(): void {
     outlineWidth: selection?.kind === 'boundary'
       ? ((assignments.boundaries.get(selection.id) ?? []).find((t) => t.kind === 'outline') as { width: 1 | 2 } | undefined)?.width ?? null
       : null,
+    qiang: selection?.kind === 'boundary'
+      ? ((assignments.boundaries.get(selection.id) ?? []).find((t) => t.kind === 'qiang') as { sub: string; bandWidth: number; tooth: number } | undefined) ?? null
+      : null,
+    guan: (() => {
+      const t = selection?.kind === 'region' ? assignments.regions.get(selection.id) : undefined;
+      return t?.kind === 'guan' ? t.colors : null;
+    })(),
   });
 }
 const joinEdge = () => ({ kind: 'join' as const, interval: expert.joinInterval, ...(expert.joinMinLength > 0 ? { minLength: expert.joinMinLength } : {}) });
@@ -405,6 +416,33 @@ const grid = new TechniqueGrid(left, {
     assignments.boundaries.set(selection.id, list.map((t) => (t.kind === 'outline' ? { ...t, width: w } : t)));
     rebuild(false);
   },
+  onQiangParams: (bandWidth, tooth) => {
+    if (selection?.kind !== 'boundary') return;
+    const list = assignments.boundaries.get(selection.id);
+    if (!list) return;
+    pushUndo();
+    assignments.boundaries.set(selection.id, list.map((t) => (t.kind === 'qiang' ? { ...t, bandWidth, tooth } : t)));
+    rebuild(false);
+  },
+  onGuanLevels: (n) => {
+    const t = selection?.kind === 'region' ? assignments.regions.get(selection.id) : undefined;
+    if (!t || t.kind !== 'guan' || selection?.kind !== 'region') return;
+    pushUndo();
+    const [nb] = selectionColors();
+    assignments.regions.set(selection.id, { ...t, colors: guanDefaultColors(lab(), nb, regions.regions[selection.id].color, n) });
+    rebuild(false);
+    if (assignments.regions.get(selection.id)!.kind === 'guan' && (assignments.regions.get(selection.id) as { colors: number[] }).colors.length < n)
+      toast('色板里中间色不够，级数少于所选 · not enough in-between threads on the palette for that many levels');
+  },
+  onGuanColor: (level, color) => {
+    const t = selection?.kind === 'region' ? assignments.regions.get(selection.id) : undefined;
+    if (!t || t.kind !== 'guan' || selection?.kind !== 'region') return;
+    pushUndo();
+    const colors = t.colors.slice();
+    colors[level] = color;
+    assignments.regions.set(selection.id, { ...t, colors });
+    rebuild(false);
+  },
   onClearSelection: () => {
     selection = null;
     uploadHilite();
@@ -422,9 +460,37 @@ weavePanel.innerHTML = `
     <button data-t="flipped">翻面 turn over</button>
     <button data-t="slits">标缝 mark slits</button>
     <button data-t="rotate">转光 rotate light</button>
-  </div>`;
+  </div>
+  <p class="note slit-note"><span class="zh">缝：同一行里两色在相邻经线上各自折返，留下的小孔。台阶边界拆成一串短缝，像虚线。戗把一条长缝打碎成许多短缝（dithering：一条硬边 → 许多小孔）。</span><br><span class="en">A slit is where two colours turn back on neighbouring warps in one row. Stepped edges become dotted lines of short slits; 戗 breaks one long slit into many short ones (dithering: one hard edge → many small holes).</span></p>
+  <div class="lbl">织造进度 progress <span class="en">(逐行预览；分区推进在第 4 阶段 · row by row for now; region order comes in phase 4)</span></div>
+  <div class="row size"><input type="range" min="0" max="1000" step="1" value="1000" class="progress"><output class="progress-out">成品</output></div>`;
 left.appendChild(weavePanel);
 const weaveBtns = [...weavePanel.querySelectorAll<HTMLButtonElement>('[data-t]')];
+// Progress preview (row order until the region scheduler lands in phase 4):
+// rows below the fell are BEATEN, the fell row is LAID, rows above UNWOVEN.
+const progressEl = weavePanel.querySelector<HTMLInputElement>('.progress')!;
+const progressOut = weavePanel.querySelector<HTMLOutputElement>('.progress-out')!;
+let progressRow = -1; // -1 = finished cloth
+function uploadWithProgress(): void {
+  if (!build) return;
+  const s = build.state;
+  const packed = packStateTexture(s);
+  if (progressRow >= 0) {
+    for (let i = 0; i < s.warps * s.rows; i++) {
+      const r = Math.floor(i / s.warps);
+      packed[i * 4 + 3] = r < progressRow ? CELL_BEATEN : r === progressRow ? CELL_LAID : CELL_UNWOVEN;
+    }
+  }
+  renderer.uploadState(s, packed);
+  dirty = true;
+}
+progressEl.oninput = () => {
+  const v = +progressEl.value;
+  const rows = drawing.rows;
+  progressRow = v >= 1000 ? -1 : Math.floor((v / 1000) * rows);
+  progressOut.textContent = progressRow < 0 ? '成品' : `${progressRow} / ${rows}`;
+  uploadWithProgress();
+};
 function syncWeave(): void {
   const on: Record<string, boolean> = { backlit: toggles.backlit, flipped: toggles.flipped, slits: view.showSlits, rotate: anim.autoRotate };
   weaveBtns.forEach((b) => b.classList.toggle('on', on[b.dataset.t!]));
@@ -630,7 +696,7 @@ const later = () => {
   timer = window.setTimeout(() => rebuild(false), 120);
 };
 const fEdge = gui.addFolder('缝与搭梭 slits & joins');
-fEdge.add(expert, 'slitMinRun', 1, 3, 1).name('缝 slit min run').onChange(later);
+fEdge.add(expert, 'slitMinRun', 1, 3, 1).name('计数的最短缝 count slits ≥ rows').onChange(later);
 fEdge.add(silk, 'slitWidth', 0, 0.6, 0.01).name('缝宽 slit width').onChange(redraw);
 const reJoin = () => {
   // New join parameters apply to the global switch and every join override.

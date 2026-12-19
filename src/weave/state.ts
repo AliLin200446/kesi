@@ -7,7 +7,7 @@
  */
 
 export enum Technique {
-  Flat = 0,
+  Flat = 0, // 平缂: plain one-colour weave (v1 docs wrongly called this 掼)
   Outline = 1, // 勾
   Qiang = 2, // 戗
   Joined = 3, // 搭梭 (slit closed by a shared warp)
@@ -38,7 +38,8 @@ export interface WeaveState {
   paletteSize: number;
   color: Uint8Array;
   flags: Uint8Array;
-  woven: Uint8Array;
+  /** CellState per cell (CONTRACT §5.1). A built cloth is all BEATEN. */
+  cellState: Uint8Array;
   /** Index of the cell's segment within its row (for per-pass jitter). */
   segmentIndex: Uint16Array;
   /** Shuttles per row: segments[row].length. */
@@ -62,10 +63,15 @@ export function createState(
     paletteSize: palette.length / 3,
     color,
     flags: new Uint8Array(n),
-    woven: new Uint8Array(n).fill(1),
+    cellState: new Uint8Array(n).fill(CELL_BEATEN),
     segmentIndex: new Uint16Array(n),
     segments: [],
   };
 }
+
+/** Cell states (CONTRACT §5.1): 未织 / 已引纬（松弛）/ 已压实. Mirrors CellState in src/contracts. */
+export const CELL_UNWOVEN = 0;
+export const CELL_LAID = 1;
+export const CELL_BEATEN = 2;
 
 export const idx = (s: { warps: number }, row: number, warp: number) => row * s.warps + warp;

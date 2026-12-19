@@ -122,7 +122,7 @@ export function buildWeave(img: RGBAImage, p: LoomParams): BuildResult {
   };
 }
 
-/** Pack the state into the RGBA8 texture layout (see README). */
+/** Pack the state into the RGBA8UI layout of CONTRACT §5.2: R colour, G flags, B segment mod 256, A cellState. */
 export function packStateTexture(s: WeaveState, out?: Uint8Array): Uint8Array {
   const n = s.warps * s.rows;
   const tex = out && out.length === n * 4 ? out : new Uint8Array(n * 4);
@@ -130,7 +130,7 @@ export function packStateTexture(s: WeaveState, out?: Uint8Array): Uint8Array {
     tex[i * 4] = s.color[i];
     tex[i * 4 + 1] = s.flags[i];
     tex[i * 4 + 2] = s.segmentIndex[i] & 255;
-    tex[i * 4 + 3] = s.woven[i] ? 255 : 0;
+    tex[i * 4 + 3] = s.cellState[i];
   }
   return tex;
 }

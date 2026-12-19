@@ -106,10 +106,10 @@ describe('buildFromDrawing', () => {
     expect(buildFromDrawing(d, a, { slitMinRun: 3 }).joinCount).toBe(0);
   });
 
-  it('outline is woven and tagged; unimplemented techniques are reported as pending', () => {
+  it('outline is woven and tagged; techniques after the MVP are reported as pending', () => {
     const a = emptyAssignments();
-    a.boundaries.set(0, [{ kind: 'outline', width: 1 }, { kind: 'qiang', sub: 'fengwei', bandWidth: 8, tooth: 3 }]);
-    a.regions.set(1, { kind: 'guan', colors: [3, 2], stepWidth: 2, from: 'all' });
+    a.boundaries.set(0, [{ kind: 'outline', width: 1 }, { kind: 'qiang', sub: 'hehua', bandWidth: 8, tooth: 3 }]);
+    a.regions.set(1, { kind: 'jie', color: 3, bandWidth: 2 });
     const b = buildFromDrawing(d, a, { slitMinRun: 3 });
     expect(b.outlineCells).toBe(6);
     expect([...b.state.flags].filter((f) => (f & FLAG_TECHNIQUE_MASK) === Technique.Outline).length).toBe(6);
@@ -119,7 +119,11 @@ describe('buildFromDrawing', () => {
 
 describe('previewTechnique', () => {
   const pal = defaultPalette();
-  it('outline and 长短戗 run real rules; the rest are placeholders', () => {
+  it('outline, 掼 and 长短 / 木梳 / 凤尾戗 run real rules; 结 and the P1 戗 are placeholders', () => {
+    for (const t of [{ kind: 'guan' }, { kind: 'qiang', sub: 'mushu' }, { kind: 'qiang', sub: 'fengwei' }] as const)
+      expect(previewTechnique(t, [1, 3], pal).placeholder).toBe(false);
+    for (const sub of ['baoxin', 'xushi', 'hehua'] as const)
+      expect(previewTechnique({ kind: 'qiang', sub }, [1, 3], pal).placeholder).toBe(true);
     const o = previewTechnique({ kind: 'outline' }, [1, 3], pal);
     expect(o.placeholder).toBe(false);
     expect(o.cells.includes(5)).toBe(true); // ink is the darkest default thread
@@ -136,7 +140,9 @@ describe('previewTechnique', () => {
       }
       return m;
     };
-    expect(changes(q.cells)).toBeGreaterThan(1);
+    // Teeth move the colour change along each row; rows still change colour once.
+    expect(q.cells).not.toEqual(flat.cells);
+    expect(changes(q.cells)).toBe(1);
     expect(changes(flat.cells)).toBe(1);
     expect(flat.placeholder).toBe(true);
   });

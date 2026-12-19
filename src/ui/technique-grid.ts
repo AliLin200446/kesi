@@ -41,6 +41,12 @@ export interface GridHooks {
   onClearSelection(): void;
   /** 勾宽 of the selected boundary's outline (SPEC §5.2: 1–2 warps). */
   onOutlineWidth(w: 1 | 2): void;
+  /** 戗带宽 / 齿长 of the selected boundary's 戗 (SPEC §5.2). */
+  onQiangParams(bandWidth: number, tooth: number): void;
+  /** 掼 level count (2–5): resets the level colours to the defaults. */
+  onGuanLevels(n: number): void;
+  /** Thread for 掼 level k (0 = outermost). */
+  onGuanColor(level: number, color: number): void;
 }
 
 export interface GridView {
@@ -54,7 +60,17 @@ export interface GridView {
   override: 'default' | 'slit' | 'join';
   /** Width of the selected boundary's outline, or null when it has none. */
   outlineWidth: 1 | 2 | null;
+  /** The selected boundary's 戗, if any. */
+  qiang: { sub: string; bandWidth: number; tooth: number } | null;
+  /** The selected region's 掼 colours (outside → inside), if any. */
+  guan: number[] | null;
 }
+
+const QIANG_HELP: Record<string, string> = {
+  changduan: '长齿 = 带宽 ÷ 2，短齿 = 齿长 · long = band ÷ 2, short = tooth',
+  mushu: '每 2 行一齿，齿长相等；带宽不用 · a tooth every 2 rows; band unused',
+  fengwei: '笔触长 2×齿长 到 2.5×带宽 · strokes 2×tooth to 2.5×band long',
+};
 
 const PX = 4; // preview pixels per warp
 
@@ -68,6 +84,9 @@ export class TechniqueGrid {
   private widthRow!: HTMLElement;
   private widthBtns: HTMLButtonElement[] = [];
   private lastPreviewKey = '';
+  private qRow!: HTMLElement;
+  private gRow!: HTMLElement;
+  private armed = 0;
 
   constructor(host: HTMLElement, private hooks: GridHooks) {
     this.el = document.createElement('section');
@@ -77,10 +96,21 @@ export class TechniqueGrid {
       <div class="sel"></div>
       <div class="grid9"></div>
       <div class="row seg outline-width"><span class="lbl">勾宽 outline</span><button data-w="1">1 经</button><button data-w="2">2 经</button></div>
+      <div class="params qiang-params">
+        <div class="row"><span class="lbl">戗带宽 band</span><input type="range" min="2" max="24" step="1" data-p="band"><output data-o="band"></output></div>
+        <div class="row"><span class="lbl">齿长 tooth</span><input type="range" min="1" max="8" step="1" data-p="tooth"><output data-o="tooth"></output></div>
+        <p class="note qhelp"></p>
+      </div>
+      <div class="params guan-params">
+        <div class="row seg levels"><span class="lbl">掼 级数 levels</span><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button></div>
+        <div class="row"><span class="lbl">每级色线 threads, outside → inside（点一级，再点下面的色线）</span></div>
+        <div class="row guan-chips"></div>
+        <div class="row guan-pal"></div>
+      </div>
       <div class="lbl">边界 edges</div>
       <div class="row seg edge-default"><button data-k="slit">留缝 slit</button><button data-k="join">搭梭 join</button></div>
       <div class="row seg edge-override"><span class="lbl">此边界 this boundary</span><button data-k="default">随全局</button><button data-k="slit">留缝</button><button data-k="join">搭梭</button></div>
-      <p class="note">勾 与 长短戗 的预览由真实规则生成；标「示意」的技法规则尚未实现，预览为平缂。<br><span class="en">Outline and long-short qiang previews run the real rules. Cards marked 示意 are placeholders: the rule is not implemented yet.</span></p>`;
+      <p class="note">预览与织面用同一套规则生成；标「示意」的技法（结、包心戗、虚实戗、合花戗）在投稿保底线之后实现，预览为平缂。<br><span class="en">Previews run the same rules as the cloth. Cards marked 示意 (结 and three 戗) come after the MVP; their previews are flat.</span></p>`;
     host.appendChild(this.el);
     this.sel = this.el.querySelector('.sel')!;
     const grid = this.el.querySelector('.grid9')!;
@@ -106,6 +136,18 @@ export class TechniqueGrid {
       this.widthBtns.push(b);
       b.onclick = () => hooks.onOutlineWidth(+b.dataset.w! as 1 | 2);
     });
+    this.qRow = this.el.querySelector('.qiang-params')!;
+    const band = this.qRow.querySelector<HTMLInputElement>('[data-p=band]')!;
+    const tooth = this.qRow.querySelector<HTMLInputElement>('[data-p=tooth]')!;
+    const send = () => hooks.onQiangParams(+band.value, +tooth.value);
+    band.onchange = send;
+    tooth.onchange = send;
+    band.oninput = tooth.oninput = () => {
+      this.qRow.querySelector('[data-o=band]')!.textContent = band.value;
+      this.qRow.querySelector('[data-o=tooth]')!.textContent = tooth.value;
+    };
+    this.gRow = this.el.querySelector('.guan-params')!;
+    this.gRow.querySelectorAll<HTMLButtonElement>('.levels button').forEach((b) => (b.onclick = () => hooks.onGuanLevels(+b.dataset.n!)));
     this.overrideRow = this.el.querySelector('.edge-override')!;
     this.overrideRow.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
       this.overrideBtns.push(b);
@@ -136,6 +178,43 @@ export class TechniqueGrid {
       el.title = applicable ? '' : def.target === 'region' ? '选择一块色区 · select a region' : '选择一条边界 · select a boundary';
     }
     this.widthRow.style.display = v.outlineWidth ? '' : 'none';
+    this.qRow.style.display = v.qiang && QIANG_HELP[v.qiang.sub] ? '' : 'none';
+    if (v.qiang) {
+      for (const [k, val] of [['band', v.qiang.bandWidth], ['tooth', v.qiang.tooth]] as const) {
+        this.qRow.querySelector<HTMLInputElement>(`[data-p=${k}]`)!.value = String(val);
+        this.qRow.querySelector(`[data-o=${k}]`)!.textContent = String(val);
+      }
+      this.qRow.querySelector('.qhelp')!.textContent = QIANG_HELP[v.qiang.sub] ?? '';
+    }
+    this.gRow.style.display = v.guan ? '' : 'none';
+    if (v.guan) {
+      const g = v.guan;
+      this.armed = Math.min(this.armed, g.length - 1);
+      this.gRow.querySelectorAll<HTMLButtonElement>('.levels button').forEach((b) => b.classList.toggle('on', +b.dataset.n! === g.length));
+      const rgb = (c: number) => `rgb(${v.palette[c * 3]},${v.palette[c * 3 + 1]},${v.palette[c * 3 + 2]})`;
+      const chips = this.gRow.querySelector('.guan-chips')!;
+      chips.innerHTML = '';
+      g.forEach((c, k) => {
+        const b = document.createElement('button');
+        b.className = 'sw' + (k === this.armed ? ' on' : '');
+        b.style.background = rgb(c);
+        b.title = `level ${k + 1}`;
+        b.onclick = () => {
+          this.armed = k;
+          this.update(v);
+        };
+        chips.appendChild(b);
+      });
+      const pal = this.gRow.querySelector('.guan-pal')!;
+      pal.innerHTML = '';
+      for (let c = 0; c < v.palette.length / 3; c++) {
+        const b = document.createElement('button');
+        b.className = 'sw mini';
+        b.style.background = rgb(c);
+        b.onclick = () => this.hooks.onGuanColor(this.armed, c);
+        pal.appendChild(b);
+      }
+    }
     this.widthBtns.forEach((b) => b.classList.toggle('on', +b.dataset.w! === v.outlineWidth));
     this.edgeBtns.forEach((b) => b.classList.toggle('on', b.dataset.k === v.defaultEdge));
     this.overrideRow.style.display = s?.kind === 'boundary' ? '' : 'none';

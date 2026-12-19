@@ -47,12 +47,13 @@ per-pass dye jitter `hash(row, segment)`.
 
 ### Slit rule
 
-The gap between warp `w` and `w+1` is a colour boundary in row `r` when the
-two cells differ. It is a visible slit only where the same gap stays a
-boundary for at least `slitMinRun` consecutive rows. Horizontal boundaries
-never make slits. A stepped diagonal that shifts its turning warp every row
-or two doesn't make slits either. See `src/weave/plan.ts` and
-`plan.test.ts`, which checks this on small hand-drawn grids.
+The gap between warp `w` and `w+1` is a slit in row `r` when the two cells
+differ (v2, SPEC §6.3): one row is enough. Staircase steps on slanted or
+curved edges, level changes inside 掼 and 戗 tooth tips all count, so a
+stepped contour becomes a dotted line of short slits, as reference V7 shows.
+Horizontal boundaries never make slits. `slitMinRun` (default 1, range 1–3)
+only filters which slits are counted; light passes through every slit cell.
+v1 required 3 rows and missed 47% of slit cells on the test pattern.
 
 ### Join rule (搭梭)
 
@@ -207,5 +208,15 @@ The two Phase 4 branches have been merged. Codex wrote `phase4-qiang-outline`: t
 The UX is being rewritten as draw → choose techniques → weave → export. The spec is in `docs/SPEC.md`. Supporting documents:
 - craft reference: `docs/kesi-reference.md`
 - region scheduling design: `docs/REGION-SCHEDULING.md`
-- data contract 2.0.0: `docs/CONTRACT.md`
+- data contract: `docs/CONTRACT.md` (code-level types in `src/contracts/`)
 - collaboration rules: `AGENTS.md`
+
+#### v2 Phase 2 — draw and 九宫格
+Three stages: ① 画 draw (canvas on the warps, 12 shuttles, demo cloud, image drafts to ≤ 32 colours), ② 技 technique (select a region or boundary, 九宫格 cards with previews made by the real rules), ③ 织 weave (the silk renderer). Keys 1 / 2 / 3.
+
+#### v2 Phase 3 — the rules
+- Woven: 勾, 掼 (`src/weave/guan.ts`), 长短戗 / 木梳戗 / 凤尾戗 (`src/weave/qiang-boundary.ts`), slit / join per boundary. Order: 掼 → 戗 → 勾, so 勾 > 戗 > 掼 > 平缂.
+- Recorded, not woven yet (after the MVP, SPEC §11.1): 结, 包心戗, 虚实戗, 合花戗.
+- Every row counts as a slit; stats follow SPEC §6.6 (picks = segments × 2, slits ≥ slitMinRun, slit cells, longest).
+- Cell state in the texture's A channel: unwoven / laid / beaten. The weave panel's progress slider previews it row by row; the region scheduler comes in phase 4.
+- Hand-computed tests: `src/weave/phase3.test.ts`.

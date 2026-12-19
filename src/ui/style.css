@@ -243,3 +243,15 @@ body[data-stage='weave'] .panel button.on { background: #d9d3c7; color: #111; }
   #stages button .en { display: none; }
 }
 .panel .edge-override .lbl, .panel .outline-width .lbl { flex-basis: 100%; margin-bottom: 2px; }
+.panel .params { margin-top: 8px; }
+.panel .params .row .lbl { min-width: 78px; }
+.panel .params input[type='range'] { flex: 1; accent-color: #2b2723; }
+.panel .params output { font-family: var(--mono); width: 18px; text-align: right; }
+.panel .params .lbl { flex-basis: auto; }
+.panel .guan-chips .sw { width: 30px; height: 22px; padding: 0; border-radius: 3px; }
+.panel .guan-chips .sw.on { outline: 2px solid #2b2723; outline-offset: 1px; }
+.panel .guan-pal { gap: 3px; }
+.panel .guan-pal .sw.mini { width: 18px; height: 18px; padding: 0; border-radius: 2px; }
+.panel .levels button { flex: 0 0 34px; }
+.panel .slit-note { margin-top: 14px; }
+body[data-stage='weave'] .panel .size input { accent-color: #d9d3c7; }

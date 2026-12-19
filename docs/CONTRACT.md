@@ -1,4 +1,4 @@
-# KESI 数据契约 · 2.0.2
+# KESI 数据契约 · 2.1.0
 
 这份文件规定织造层（`src/weave/`）和渲染层、交互层、界面层（`render/`、`interact/`、`ui/`）之间交换的数据格式。目前是单 agent 模式（AGENTS.md）：改动不用等 ACK，但每次都要在下面的 CHANGELOG 里记一行，并写清理由。
 
@@ -11,6 +11,7 @@
 | 2026-12-18 | **2.0.0** | 定稿：① 格子状态从 `woven` 0/1 改成枚举 未织 / 已引纬 / 已压实；② 新增织造顺序 `order` 和调度 `Schedule`，织造顺序不再等于行号；③ 边界处理「留缝 / 搭梭」改成按边界指定；④ 统计口径按 SPEC §6.6；⑤ 新增事件 `wait-below`；⑥ 勾线颜色按 Lab L 计算，不再写死 0 号；⑦ 戗新增 `fallback` 输出 | 依据 Ali 的决定和 REGION-SCHEDULING 设计。⑥ 和 ⑦ 来自 Phase 4 的 review |
 | 2026-12-18 | 2.0.1 | ① 代码层面的准绳改为 `src/contracts/`，这份文档只作说明；② 调度在「同一梭子段接着织」之后加「同色优先」；③ slitMinRun 范围 1–3；④ 新增 `previewTechnique` 的实现约定：已实现的规则跑真规则，其余返回占位 | Ali 对 C1–C11 的决定；分区推进设计已确认 |
 | 2026-12-18 | 2.0.2 | ① `src/contracts/index.ts` 建立，类型与本文档逐项对齐；② 色区编号按首格扫描序（row 0 起、从左到右），边界按 (a, b) 排序编号；③ `previewTechnique` 改为接收九宫格卡片 `GridTechnique` 和两色 `[a, b]`，返回 `PreviewResult`（只含格子，不含整套 BuildResult），默认 24×11；④ 新增 `buildFromDrawing` 的 `pending` 输出与 `remapAssignments` | ③ 九宫格只需要格子图，跑整套 plan 浪费且预览格太高放不下；②④ 画稿改动后要让技法跟着色区走（Phase 2 实现时发现） |
+| 2026-12-19 | 2.1.0 | ① `WeaveState.woven` 改为 `cellState`（0 未织 / 1 已引纬 / 2 已压实），主纹理 A 通道写 cellState；② 缝一律按物理缝标记（一行就算），`slitMinRun` 只过滤计数；渲染器删去「闭合边界」分支，只有搭梭会闭合；③ §9 戗参数改为由每条边界的 `bandWidth`、`tooth` 两个用户参数推出（见 §9 新表），`params` 只放专家参数；④ 戗齿和勾线格记录所属边界（owner），齿尖、勾线造成的缝按该边界的留缝 / 搭梭处理；⑤ `buildFromDrawing` 新增 `techKind`（TechLayer R 码）和 `counts`（SPEC §6.6 口径） | ③ SPEC §5.2 要求每格只露一到两个工艺参数（带宽、齿长）；新映射在默认值下与旧表的默认值一致（长短戗 长 6 短 3；凤尾戗 6–30）。木梳戗齿长由 4 改为齿长 3。①②④ 是第 3 阶段的规则实现 |
 
 约定：
 - 所有网格都按行存储，**row 0 在最下面**，下标为 `row*warps + warp`。
@@ -301,15 +302,20 @@ export function previewTechnique(
   - 只记录、第 3 阶段织入：掼、结、六种戗，列在 `pending.regions` / `pending.boundaries`。
 - `remapAssignments(a, before, after) → { assignments, dropped }`：画稿改动后，旧色区映射到与它重叠格数最多的同色新色区，边界跟随两侧色区；对不上的丢弃并计数。
 
-## 9. 戗子类型参数（`BoundaryTechnique.params`；默认值都是 TODO: verify）
+## 9. 戗子类型参数（默认值都是 TODO: verify）
 
-| 子类型 | 键 | 默认 |
-| --- | --- | --- |
-| changduan 长短戗 | `period`（经距）、`ratio`（短齿 / 长齿） | 6, 0.5 |
-| mushu 木梳戗 | `pitch`（行）、`length`（经距） | 2, 4 |
-| fengwei 凤尾戗 | `minLen`、`maxLen`（经距）、`rootRows`（行）、`density` | 6, 30, 3, 0.35 |
-| xushi 虚实戗（P1） | `denseRows`、`sparseRows`（行） | 3, 3 |
-| hehua 合花戗（P1） | `tooth`（经距） | 2 |
+用户参数只有两个：`bandWidth`（戗带宽，经距）和 `tooth`（齿长，经距）。各子类型的齿长都由它们推出，`params` 只放专家参数。
 
-- Codex 的 Phase 4 实现映射到这里：`long` 和 `short` 对应长短戗，只是周期不同。
-- `comb` 不对应木梳戗：它的齿组接缝处会产生贯通的缝（Phase 4 review blocker），第 3 阶段按 V5 重写。
+| 子类型 | 规则 | 由 bandWidth / tooth 推出 | `params`（专家） |
+| --- | --- | --- | --- |
+| changduan 长短戗 | 行按 4 行循环：P→Q 长、Q→P 短、P→Q 短、Q→P 长（P、Q 为边界的 a、b 色区） | 长齿 = bandWidth / 2，短齿 = tooth（≤ 长齿）。默认 12 / 3 → 6 / 3 | — |
+| mushu 木梳戗 | 每 `pitch` 行一齿，从较暗色区伸进较亮色区，齿长相等 | 齿长 = tooth | `pitch`（行），默认 2 |
+| fengwei 凤尾戗 | 楔形笔触：根部跨 `rootRows` 行，中间一行最长，往外按 1 − |dr|/(h+1) 缩短；P→Q、Q→P 交替；每个根位以 `density` 的概率出笔，长度由 hash(seed, 边界, 行) 决定 | 长度 ∈ [2·tooth, 2.5·bandWidth]。默认 → [6, 30] | `rootRows` 默认 3；`density` 默认 0.35 |
+| xushi 虚实戗（P1） | 未实现 | — | — |
+| hehua 合花戗（P1） | 未实现，**TODO: verify** 定义 | — | — |
+
+共同规则：
+- 齿沿纬向（水平），从这一行的边界竖直边出发，颜色取起点一侧在边界处的颜色（已应用掼之后）。
+- 齿不会穿透目标色区：这一行目标色区至少留 1 格。目标只有 1 格宽时这一齿取消，计入 fallback。
+- 只有竖直边出齿；纯水平的边界段没有齿（斜边、曲边的每级台阶都有竖直边）。
+- Codex 的 `long / short / comb`（`src/weave/qiang.ts`）留给 v1 的图片流程，v2 不再使用。

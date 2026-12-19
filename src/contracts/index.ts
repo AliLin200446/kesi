@@ -1,14 +1,14 @@
 /**
  * KESI data contract — the code-level source of truth (SPEC C11).
  * docs/CONTRACT.md explains these types; if the two disagree, this file
- * wins and the doc must be fixed. Version: 2.0.2.
+ * wins and the doc must be fixed. Version: 2.1.0.
  *
  * Conventions: grids are row-major with row 0 at the BOTTOM,
  * index = row * warps + warp. Vertical gaps: index = row * (warps - 1) + gap,
  * gap g lies between warps g and g + 1. Colours are palette indices.
  */
 
-export const CONTRACT_VERSION = '2.0.2';
+export const CONTRACT_VERSION = '2.1.0';
 
 // ---- §3.1 Drawing ----
 

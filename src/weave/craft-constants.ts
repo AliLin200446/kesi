@@ -32,12 +32,13 @@ export const MAX_ROWS = 300;
 export const DEFAULT_WARPS = 480;
 
 /**
- * Minimum number of consecutive rows in which the same warp gap is a colour
- * boundary before the gap counts as a visible slit (缝).
- * TODO: verify. Chosen so that a stepped diagonal (which shifts its turning
- * warp every row or two) produces no slit, while a vertical edge does.
+ * Shortest slit (in rows) that is COUNTED and labelled. Every row in which a
+ * warp gap is a colour boundary is a physical slit regardless (it lets light
+ * through); this only filters the statistics. Default 1, range 1–3 (SPEC
+ * §6.3, decision C5). Source: reference V7 shows short 1–3 row holes along
+ * every contour (kesi-reference §2); v1's 3 missed 47% of slit cells.
  */
-export const SLIT_MIN_RUN_DEFAULT = 3;
+export const SLIT_MIN_RUN_DEFAULT = 1;
 
 /**
  * Warp density of fine kesi, warps per centimetre. Used only for
@@ -117,3 +118,15 @@ export const MAX_PALETTE_SIZE = 32;
 export const GUAN_STEP_WIDTH_DEFAULT = 2;
 /** 结: width of the contour band, in warps. TODO: verify (结 is 待核实, SPEC §3). */
 export const JIE_BAND_WIDTH_DEFAULT = 2;
+
+/** Design choice (not a craft fact): 掼 levels offered when 掼 is first applied; V5 shows three bands inside the outline. */
+export const GUAN_LEVELS_DEFAULT = 3;
+
+// ---- v2 phase 3: 戗 subtypes (CONTRACT §9). Lengths in warp pitches, rows in design rows. ----
+
+/** 木梳戗: rows between comb teeth. TODO: verify (V5 shows evenly spaced teeth; spacing estimated). */
+export const MUSHU_PITCH_DEFAULT = 2;
+/** 凤尾戗: rows a stroke's root spans; the tip is one row. TODO: verify (estimated from V5). */
+export const FENGWEI_ROOT_ROWS_DEFAULT = 3;
+/** 凤尾戗: chance that a root position starts a stroke. TODO: verify (estimated from V5's stroke spacing). */
+export const FENGWEI_DENSITY_DEFAULT = 0.35;

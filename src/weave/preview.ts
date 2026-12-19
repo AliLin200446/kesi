@@ -1,13 +1,21 @@
 /**
  * 九宫格 previews (CONTRACT §8): run the technique's real rule on a small
- * two-colour grid. The grid has a slanted edge and a curved edge so the
- * stepped boundary (and its short slits) is visible. Rules that are not
- * implemented yet return the flat grid with `placeholder: true`.
+ * two-colour grid, the same functions the cloth uses. The grid has a slanted
+ * edge and a curved edge so the stepped boundary (and its short slits) shows.
+ * Rules that are not implemented yet return the flat grid with
+ * `placeholder: true`.
  */
 import type { GridTechnique, PreviewResult } from '../contracts';
-import { QIANG_BAND_WIDTH_DEFAULT, QIANG_TOOTH_LENGTH_DEFAULT, ROW_RATIO_DEFAULT } from './craft-constants';
+import {
+  GUAN_LEVELS_DEFAULT,
+  GUAN_STEP_WIDTH_DEFAULT,
+  QIANG_BAND_WIDTH_DEFAULT,
+  QIANG_TOOTH_LENGTH_DEFAULT,
+  ROW_RATIO_DEFAULT,
+} from './craft-constants';
+import { applyGuan, guanDefaultColors } from './guan';
 import { applyBoundaryOutlines } from './outline-boundary';
-import { applyQiang } from './qiang';
+import { applyBoundaryQiang } from './qiang-boundary';
 import { computeRegions } from './regions';
 import { paletteToLab } from './techniques';
 
@@ -33,33 +41,31 @@ export function previewTechnique(
   for (let r = 0; r < rows; r++)
     for (let w = 0; w < warps; w++) cells[r * warps + w] = edgeX(w, r, warps, rows) < 0 ? A : B;
   const base = { warps, rows, cellAspect: 1 / ROW_RATIO_DEFAULT, palette };
+  const reg = computeRegions(cells, warps, rows);
+  if (reg.regions.length !== 2 || reg.boundaries.length !== 1) return { ...base, cells, placeholder: true };
+  const lab = paletteToLab(palette);
 
   if (t.kind === 'outline') {
-    const reg = computeRegions(cells, warps, rows);
-    const outlines = new Map(reg.boundaries.map((b) => [b.id, { kind: 'outline' as const, width: 1 as const }]));
+    const outlines = new Map([[0, { kind: 'outline' as const, width: 1 as const }]]);
     return { ...base, cells: applyBoundaryOutlines(cells, warps, rows, palette, reg, outlines).cells, placeholder: false };
   }
-
-  if (t.kind === 'qiang' && t.sub === 'changduan') {
-    // 长短戗 uses Codex's long/short threshold rule (qiang.ts). The mixture
-    // ratio comes from a linear Lab ramp across a band around the edge.
-    const lab = paletteToLab(palette);
-    const band = QIANG_BAND_WIDTH_DEFAULT; // same defaults as an assigned 长短戗
-    const cellLab = new Float32Array(warps * rows * 3);
-    for (let r = 0; r < rows; r++)
-      for (let w = 0; w < warps; w++) {
-        const s = Math.min(1, Math.max(0, edgeX(w, r, warps, rows) / band + 0.5));
-        for (let c = 0; c < 3; c++) cellLab[(r * warps + w) * 3 + c] = lab[A * 3 + c] * (1 - s) + lab[B * 3 + c] * s;
-      }
-    const q = applyQiang(cells, cellLab, lab, warps, rows, base.cellAspect, {
-      mode: 'long',
-      bandWidth: band,
-      toothLength: QIANG_TOOTH_LENGTH_DEFAULT,
-      maxDeltaE: 1000, // preview colours may be far apart
-    });
-    return { ...base, cells: q.color, placeholder: false };
+  if (t.kind === 'guan') {
+    // 掼 on the B region, stepping from A's colour towards B's.
+    const rid = reg.regionId[warps - 1];
+    const out = cells.slice();
+    const colorsG = guanDefaultColors(lab, A, B, GUAN_LEVELS_DEFAULT);
+    applyGuan(out, reg, warps, rows, base.cellAspect, rid, { kind: 'guan', colors: colorsG, stepWidth: GUAN_STEP_WIDTH_DEFAULT, from: 'all' });
+    return { ...base, cells: out, placeholder: false };
+  }
+  if (t.kind === 'qiang' && (t.sub === 'changduan' || t.sub === 'mushu' || t.sub === 'fengwei')) {
+    const out = cells.slice();
+    applyBoundaryQiang(cells, out, reg, warps, rows, (c) => lab[c * 3], 0,
+      { kind: 'qiang', sub: t.sub, bandWidth: QIANG_BAND_WIDTH_DEFAULT, tooth: QIANG_TOOTH_LENGTH_DEFAULT },
+      // 凤尾戗 is sparse: a fixed seed whose strokes show in a 24×11 swatch.
+      7);
+    return { ...base, cells: out, placeholder: false };
   }
 
-  // 掼, 结 and the other 戗 arrive with the phase 3 rules.
+  // 结, 包心戗, 虚实戗, 合花戗 come after the MVP (SPEC §11.1).
   return { ...base, cells, placeholder: true };
 }
