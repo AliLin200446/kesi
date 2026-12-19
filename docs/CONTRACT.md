@@ -1,127 +1,144 @@
-# KESI 数据契约
+# KESI 数据契约 · 2.0.0
 
-这份文件规定 `src/weave/`（Codex）和 `render/`、`interact/`、`ui/`（Claude）之间交换的数据格式。改动要走 `AGENTS.md` 里的 CONTRACT-CHANGE → ACK 流程。
+这份文件规定织造层（`src/weave/`）和渲染层、交互层、界面层（`render/`、`interact/`、`ui/`）之间交换的数据格式。目前是单 agent 模式（AGENTS.md）：改动不用等 ACK，但每次都要在下面的 CHANGELOG 里记一行，并写清理由。
 
-| 版本 | 状态 | 说明 |
-| --- | --- | --- |
-| 1.x | 已实现（main `58e5b55` + Phase 4 两个分支） | §1–§2 记录现状 |
-| **2.0.0** | **CONTRACT-CHANGE，等 Codex ACK** | §3–§8 是新增或修改的部分 |
+## CHANGELOG
+
+| 日期 | 版本 | 改了什么 | 理由 |
+| --- | --- | --- | --- |
+| 2026-12-18 | 1.x | 记录现状：main `58e5b55`，加上 Phase 4 的两个分支 | 第一次把接口写成文件 |
+| 2026-12-18 | 2.0.0-draft | 新增画布、色区、技法分配、梭子段、线头、事件和第二张纹理 | v2 的使用流程与视频修正（SPEC v2） |
+| 2026-12-18 | **2.0.0** | 定稿：① 格子状态从 `woven` 0/1 改成枚举 未织 / 已引纬 / 已压实；② 新增织造顺序 `order` 和调度 `Schedule`，织造顺序不再等于行号；③ 边界处理「留缝 / 搭梭」改成按边界指定；④ 统计口径按 SPEC §6.6；⑤ 新增事件 `wait-below`；⑥ 勾线颜色按 Lab L 计算，不再写死 0 号；⑦ 戗新增 `fallback` 输出 | 依据 Ali 的决定和 REGION-SCHEDULING 设计。⑥ 和 ⑦ 来自 Phase 4 的 review |
 
 约定：
-- 所有网格都按行存储，row 0 在最下面，下标为 `row*warps + warp`。
+- 所有网格都按行存储，**row 0 在最下面**，下标为 `row*warps + warp`。
 - 竖直间隙数组的下标为 `row*(warps-1) + gap`，gap g 在 warp g 和 g+1 之间。
 - 颜色就是 palette 下标。
-- 所有函数都是纯函数，不修改输入；随机性只来自显式传入的 seed。
+- 所有函数都是纯函数，不修改输入；随机性只来自显式传入的 seed，结果是确定的。
+- 契约里的 TS 类型放在 `src/weave/contract.ts`，第 2 阶段创建。这份文档是规范，两者冲突时以这份文档为准（SPEC 冲突 C11 定下来之前先这样）。
 
-## 1. 现状（v1，供对照）
+## 1. v1 现状（供对照）
 
 - `WeaveState`（`src/weave/state.ts`）的字段：
   - `warps`、`rows`、`cellAspect`；
-  - `palette: Uint8Array`（sRGB，3·N 个字节，按 Lab L 从暗到亮排列，0 号最暗）；
-  - `color: Uint8Array`、`flags: Uint8Array`、`woven: Uint8Array`、`segmentIndex: Uint16Array`；
+  - `palette`：sRGB，3·N 个字节，按 Lab L 从暗到亮排列；
+  - `color`、`flags`、`woven`（0/1）、`segmentIndex`；
   - `segments: Segment[][]`，`Segment = { start, end, color }`，end 不含。
-- 状态纹理是 RGBA8UI：
+- 主状态纹理是 RGBA8UI：
 
 | 通道 | 内容 |
 | --- | --- |
 | R | 颜色下标 |
-| G | flags：bit 0–1 技法（Flat 0 / Outline 1 / Qiang 2 / Joined 3）；bit 2 SLIT_LEFT；bit 3 SLIT_RIGHT；bit 4 JOIN_LEFT；bit 5 JOIN_RIGHT；bit 6–7 空 |
+| G | bit 0–1 技法（Flat / Outline / Qiang / Joined）；bit 2 SLIT_LEFT；bit 3 SLIT_RIGHT；bit 4 JOIN_LEFT；bit 5 JOIN_RIGHT |
 | B | segmentIndex mod 256 |
 | A | woven |
 
-- 技法接口（Phase 4，Codex `df3dbfd`）：
+- Phase 4 的技法函数：
   - `applyQiang(color, cellLab, paletteLab, warps, rows, cellAspect, opt) → { color, qiang, fallback }`
   - `applyOutline(color, paletteLab, warps, rows, opt) → { color, outline }`
 
 ## 2. v1 → v2 的不兼容改动
 
-1. G 通道 bit 0–1 的技法字段放不下 v2 的技法，**改为不再使用**。技法挪到第二张纹理（§5）。过渡期里 Codex 继续按 v1 写这两位，渲染器在 Phase 4 迁移完以后不再读它们。
-2. 缝的语义变了（§4.2）：`detectSlits` 的 minRun 默认改为 1。缝标记代表物理缝，不再代表「足够长的缝」。
-3. `applyQiang` 和 `applyOutline` 的全局 ΔE 自动模式退为「图片起稿时的建议」。正式的技法来自用户的分配（§3.3）。
+1. `woven: Uint8Array`（0/1）改成 `cellState: Uint8Array`（§5.1）。主纹理的 A 通道改放 cellState。渲染器里所有 `woven != 0` 的判断，都要改成 `cellState == BEATEN`，或者按状态分别处理。
+2. G 通道的 bit 0–1 不再使用（写 0），技法挪到 TechLayer（§5.2）。
+3. 缝的语义变了：缝标记代表物理缝，一行就算（§4.2）。`slitMinRun` 只影响计数。
+4. 织造顺序不再等于行号，改由 `order` 决定（§5.3、§6）。
+5. 戗和勾的全局 ΔE 自动模式，退为「图片起稿时的建议」。正式的技法来自用户的分配（§3.3）。
+6. 0 号槽是地色，palette 不再保证按明度排序。所有「最深色」都按 Lab L 计算。
 
 ## 3. 输入
 
-### 3.1 画布 Drawing（Claude 产出，Codex 消费）
+### 3.1 画布 Drawing（来自界面）
 ```ts
 interface Drawing {
   warps: number;            // 2..480
   rows: number;             // 1..300
   cellAspect: number;       // = 1 / rowRatio
-  palette: Uint8Array;      // sRGB, 3·N, N ≤ 32；0 号槽 = 地色
+  palette: Uint8Array;      // sRGB，3·N，N ≤ 32；0 号槽 = 地色
   cells: Uint8Array;        // 每格的颜色下标
   source?: Float32Array;    // 可选：图片起稿时每格量化前的 Lab（3·warps·rows），给图片模式的戗算混合比用
 }
 ```
-- 画布的颜色顺序由用户决定，**不再保证按明度排序**。
-- 「最深色」由 Codex 按 Lab L 计算，不再假设 0 号最深。0 号槽现在是地色。
 
-### 3.2 色区与边界（Codex 产出，Claude 用来拾取和高亮）
+### 3.2 色区与边界（织造层算出来，界面用来拾取和高亮）
 ```ts
 interface Regions {
-  regionId: Uint32Array;    // 每格一个，从 0 开始的稠密编号
+  regionId: Uint32Array;    // 每格一个，从 0 开始的稠密编号，四邻接连通
   regions: Region[];
   boundaries: Boundary[];
 }
-interface Region { id: number; color: number; cellCount: number; bbox: [w0, r0, w1, r1] }
+interface Region { id: number; color: number; cellCount: number; bbox: [w0: number, r0: number, w1: number, r1: number] }
 interface Boundary {
   id: number;
-  a: number; b: number;     // 两个色区的 id，a < b
+  a: number; b: number;     // 两个色区的 id，a < b；一对色区只有一条 Boundary
   vEdges: Uint32Array;      // 竖直边，每项为 row*(warps-1)+gap
   hEdges: Uint32Array;      // 水平边，每项为 row*warps+warp，表示 (row,warp) 和 (row+1,warp) 之间那条边
 }
 ```
-- 用四邻接连通。
-- 同一对色区之间只有一条 Boundary，即使它们接触好几处。
-- 色区和边界的 id 在同一张画布上是确定的；画布一改就重新编号。UI 要在重算以后按格子位置重新映射用户的分配（§3.3）。
+- 色区和边界的 id 在同一张画布上是确定的；画布一改就重新编号。
+- 界面要按格子位置重新映射用户已有的分配：拿原来那个色区（或边界）里的任意一格，看它现在属于哪个新 id。
 
-### 3.3 技法分配（Claude 产出，Codex 消费）
+### 3.3 技法分配（来自界面）
 ```ts
 type QiangSub = 'changduan' | 'mushu' | 'fengwei' | 'baoxin' | 'xushi' | 'hehua';
 
 type RegionTechnique =
-  | { kind: 'flat' }                                          // 平缂
-  | { kind: 'guan'; colors: number[];                         // 2..5 种，由外往里
-      stepWidth: number;                                      // 每级宽度，单位为经距
-      from: number[] | 'all';                                 // 从哪些 Boundary id 开始量距离
-      bias?: [number, number] }                               // 方向偏置，默认 [0,0]，TODO: verify
-  | { kind: 'jie'; color: number; bandWidth: number; rings?: number }   // TODO: verify
-  | { kind: 'qiang'; sub: 'baoxin'; edgeColor: number; coreColor: number;
-      depth: number; tooth: number };                         // 包心戗：从轮廓往里过渡
+  | { kind: 'flat' }                                            // 平缂
+  | { kind: 'guan'; colors: number[];                           // 2..5 种，由外往里
+      stepWidth: number;                                        // 每级宽度，单位为经距
+      from: number[] | 'all';                                   // 从哪些 Boundary 开始量距离
+      bias?: [number, number] }                                 // 方向偏置，默认 [0,0]；是否在界面上露出见 SPEC C2
+  | { kind: 'jie'; color: number; bandWidth: number; rings?: number }   // TODO: verify（SPEC C3）
+  | { kind: 'qiang'; sub: 'baoxin'; edgeColor: number; coreColor: number; depth: number; tooth: number };
 
 type BoundaryTechnique =
-  | { kind: 'outline'; color?: number; width: 1 | 2; side?: 'darker' | 'a' | 'b' }
+  | { kind: 'outline'; color?: number;                          // 省略时用全幅 Lab L 最低的颜色
+      width: 1 | 2; side?: 'darker' | 'a' | 'b' }               // 勾在哪一侧，默认画在较暗的一侧
   | { kind: 'qiang'; sub: Exclude<QiangSub, 'baoxin'>;
-      bandWidth: number;                                      // 过渡带总宽，单位为经距
-      tooth: number;                                          // 齿长或齿距的基准，单位为经距
-      params?: Record<string, number> };                      // 各子类型自己的参数，见 §8
+      bandWidth: number; tooth: number;                         // 单位为经距
+      params?: Record<string, number> };                        // 见 §9
+
+type EdgeHandling =
+  | { kind: 'slit' }                                            // 留缝
+  | { kind: 'join'; interval: number; minLength?: number };     // 搭梭；只有长度 ≥ minLength 的缝才搭，省略时全部都搭
 
 interface Assignments {
-  regions: Map<number, RegionTechnique>;     // 没写的色区按平缂处理
-  boundaries: Map<number, BoundaryTechnique[]>; // 一条边界可以同时有戗和勾
-  seed: number;                              // 凤尾戗、虚实戗、线头的 hash 种子
+  regions: Map<number, RegionTechnique>;          // 没写的色区按平缂处理
+  boundaries: Map<number, BoundaryTechnique[]>;   // 一条边界可以同时有戗和勾
+  edges: Map<number, EdgeHandling>;               // 每条边界的留缝 / 搭梭；没写的用 defaultEdge
+  defaultEdge: EdgeHandling;                      // 全局开关
+  seed: number;                                   // 给凤尾戗、虚实戗、线头的 hash 用
 }
 ```
+- `defaultEdge` 加上 `edges`，既能做成一个全局二选一开关，也能按边界单独设置。v1 的三种模式（关 / 全部 / 超长）对应 `slit`、`join`、`join + minLength`。界面怎么露出这些，等 SPEC C4 决定。
 
-## 4. 输出：BuildResult v2（Codex 产出）
+## 4. 输出：BuildResult
 
 ### 4.1 结构
 ```ts
-interface BuildResultV2 {
-  state: WeaveState;                 // 沿用 v1 字段，color 为技法改色后的结果
-  tech: TechLayer;                   // §5
-  regions: Regions;                  // 来自原始画布（不是改色后的）
-  runs: ThreadRun[];                 // §4.3
-  tails: Tail[];                     // §4.4
-  events: WeaveEvent[][];            // §6，按行
-  stats: { segments: number; runs: number; tails: number; slits: number;
-           slitsVisible: number; joins: number; perRow: Uint16Array };
+interface LoomParams {
+  slitMinRun: number;             // 默认 1；只影响计数和长缝标注
+  tailMode: 'run';                // 已定：每个梭子段 2 个线头；'segment' 保留作调试
+  schedule: 'regions' | 'rows';   // 默认 'regions'
+  riseMax: number; pocketMinW: number; pocketMaxD: number;   // REGION-SCHEDULING §3，TODO: verify
 }
-export function buildWeave(drawing: Drawing, assign: Assignments, loom: LoomParams): BuildResultV2;
+
+interface BuildResult {
+  state: WeaveState;              // 字段见 §5.1；color 是技法改色以后的结果
+  tech: TechLayer;                // §5.2
+  regions: Regions;               // 来自原始画布（不是改色后的）
+  runs: ThreadRun[];              // §4.3
+  tails: Tail[];                  // §4.4
+  schedule: Schedule;             // §6
+  events: WeaveEvent[][];         // §7，按行
+  stats: WeaveStats;              // §4.5
+}
+export function buildWeave(drawing: Drawing, assign: Assignments, loom: LoomParams): BuildResult;
 ```
 
 ### 4.2 缝
-- `slit[row*(warps-1)+g] = 1`，当且仅当这一行里 `color[w=g] ≠ color[w=g+1]`，并且这个位置没有被搭梭截断。
-- `LoomParams.slitMinRun`（默认 1）只决定 `stats.slitsVisible` 怎么计数，以及标注里哪些缝算「长缝」，**不改变缝标记**。
+- `slit[row*(warps-1)+g] = 1`，当且仅当这一行里 `color[g] ≠ color[g+1]`，并且这个位置没有被搭梭截断。
+- 台阶缝、色区内部色阶交界的缝、戗齿尖的缝，都按这条规则自然算进来。
 - SLIT_LEFT 和 SLIT_RIGHT 的 flag 写法照旧。
 
 ### 4.3 梭子段 ThreadRun
@@ -129,98 +146,156 @@ export function buildWeave(drawing: Drawing, assign: Assignments, loom: LoomPara
 interface ThreadRun {
   id: number;
   color: number;
-  regionId: number;      // 改色之后的色区：一个掼级、一个戗齿、一段勾线都可能是单独的一段
-  r0: number; r1: number; // 行范围，r1 不含
-  segs: Uint32Array;     // 每行一项：这一行里的 segment 下标（对应 state.segments[r][k]），按行递增
+  regionId: number;     // 首段所在的色区（原始画布上的）
+  r0: number; r1: number;   // 行范围，r1 不含
+  segs: Uint32Array;    // 每行一项，r1−r0 项：这一行在 state.segments[r] 里的段下标
 }
 ```
-- 第 r 行的某段和第 r+1 行的某段颜色相同、在横向上有重叠，就把它们连成同一段。
-- 如果一段和上一行的好几段都重叠，只接横向重叠最多的那一段；平手时接左边的。这样每一段只属于一个梭子段。
+连接规则：
+- 相邻两行（r−1 和 r）之间，把同色、而且横向有重叠的段两两配对。
+- 先按重叠宽度从大到小，再按上段靠左、下段靠左排序，然后贪心地一对一匹配。配上的就接成同一个梭子段。
+- 没配上的段开一个新梭子段。色区中断或分裂都属于这种情况（SPEC §6.5）。
+- 跨区浮线不建模（TODO: verify）。
 
 ### 4.4 线头 Tail
 ```ts
 interface Tail {
   runId: number;
-  end: 'start' | 'end';   // 梭子段的第一行或最后一行
+  end: 'start' | 'end';     // 梭子段的第一行或最后一行
   row: number;
-  warp: number;           // 锚点在哪根经线：这一行那段的左端或右端，由梭子在这一行的走向决定
+  warp: number;             // 锚点：这一行那段的左端或右端；起点取第一纬引入的那一侧，终点取最后一纬结束的那一侧
   color: number;
-  seed: number;           // 由 hash(Assignments.seed, runId, end) 得到，决定长度、卷曲和方向
+  seed: number;             // = hash(Assignments.seed, runId, end)
 }
 ```
-- `LoomParams.tailMode`：
-  - `'run'`（默认）：每个梭子段 2 个线头。
-  - `'segment'`：每一行的每一段 2 个线头。
-- 默认值由用户确认，见 SPEC §3.5。
+每个梭子段正好 2 个线头。
 
-## 5. 第二张状态纹理 TechLayer（RGBA8UI，和主状态纹理同样尺寸）
-
+### 4.5 统计 WeaveStats（口径按 SPEC §6.6）
 ```ts
-interface TechLayer { data: Uint8Array }   // 4·warps·rows
+interface WeaveStats {
+  picks: number;            // 引纬次数 = 段数 × 2（单向引纬）
+  slits: number;            // 长度 ≥ slitMinRun 的独立缝段数
+  slitCells: number;        // 缝格总数（不受 slitMinRun 影响）
+  longestSlit: number;      // 最长缝的行数
+  joins: number;
+  designRows: number;       // = rows
+  segments: number;
+  runs: number;             // 梭子段数
+  shuttles: number;         // 物理梭子数，口径等 SPEC C7；暂定 = 用到的颜色数
+  tails: number;            // = runs × 2
+  colours: number;
+  qiangCells: number; qiangFallbackCells: number; outlineCells: number; guanCells: number; jieCells: number;
+  picksPerRow: Uint16Array; // 每个设计行的引纬次数
+}
 ```
+界面上只显示计数，不显示任何时长或长度换算（SPEC §2）。
+
+## 5. 格子状态与纹理
+
+### 5.1 WeaveState v2
+```ts
+const enum CellState { UNWOVEN = 0, LAID = 1, BEATEN = 2 }   // 未织 / 已引纬（松弛）/ 已压实
+interface WeaveState {
+  warps: number; rows: number; cellAspect: number;
+  palette: Uint8Array;
+  color: Uint8Array;
+  flags: Uint8Array;           // 只用 bit 2–5（缝、搭梭）
+  cellState: Uint8Array;       // CellState；buildWeave 的结果全部是 BEATEN（成品）
+  segmentIndex: Uint16Array;
+  segments: Segment[][];
+}
+```
+- **成品视图**：所有格子都是 BEATEN。
+- **织造动画**：cellState 由 `schedule.order` 和当前步号 k 推出来（REGION-SCHEDULING §7）。渲染器可以直接在 shader 里比较 `order` 和 `k`，不必每帧回传 cellState。
+- **拖拽接管**：交互层改写 cellState，并且只能按 schedule 允许的顺序改（遵守 H1–H4）。
+- 一个设计行有 2 个 pick。LAID 表示「这一步至少有一个 pick 已经引入，还没压实」。具体是哪一个 pick、松弛的弧度多少，是动画层按时间插值出来的，不写进状态。
+
+### 5.2 主状态纹理（RGBA8UI）与 TechLayer（RGBA8UI，和主纹理同样尺寸）
+
+主纹理：
+
+| 通道 | 内容 |
+| --- | --- |
+| R | 颜色下标 |
+| G | bit 2 SLIT_LEFT；bit 3 SLIT_RIGHT；bit 4 JOIN_LEFT；bit 5 JOIN_RIGHT（bit 0–1 写 0） |
+| B | segmentIndex mod 256 |
+| A | cellState |
+
+TechLayer：
 
 | 通道 | 内容 |
 | --- | --- |
 | R | 技法种类：0 平缂、1 勾、2 戗、3 搭梭、4 掼、5 结 |
-| G | 子信息：戗时是子类型（0 changduan、1 mushu、2 fengwei、3 baoxin、4 xushi、5 hehua）；掼时是级数下标（0 是最外一级）；结时是圈数下标 |
-| B | 线头标记：bit 0 本格是某个梭子段起始线头的锚点；bit 1 本格是结束线头的锚点；bit 2 是戗 fallback（v1 的 `fallback` 掩码） |
-| A | 这一格属于的 ThreadRun id mod 256。渲染器用它做沿线连续的染色抖动，取代 hash(row, segment)（VIDEO-ANALYSIS P2-02） |
+| G | 戗时是子类型：0 changduan、1 mushu、2 fengwei、3 baoxin、4 xushi、5 hehua；掼时是级数下标，0 是最外一级；结时是圈数下标 |
+| B | bit 0 起始线头锚点；bit 1 结束线头锚点；bit 2 戗 fallback（这里本来该戗，但带太窄，退回了平缂） |
+| A | ThreadRun id mod 256：用来做沿着同一根线连续变化的染色差异 |
 
-主状态纹理的 R、B、A 通道不变；G 通道只保留缝和搭梭的位。
+### 5.3 织造顺序纹理（R32UI，和主纹理同样尺寸）
+- 值 = `schedule.order[cell]`，也就是这一格所在步组的步号。
+- 渲染器拿当前步号 k 和它比较，判断这一格是未织、正在织还是已经织好。
 
-## 6. 决策事件 WeaveEvent
+## 6. 调度 Schedule（设计见 REGION-SCHEDULING；第 4 阶段实现）
+
+```ts
+interface Schedule {
+  mode: 'regions' | 'rows';
+  stepCount: number;
+  groupStart: Uint32Array;   // CSR：第 k 步包含 groupSegs[groupStart[k] .. groupStart[k+1]) 这些段
+  groupSegs: Uint32Array;    // 段的全局 id = 第 r 行之前所有行的段数之和 + 段在本行的下标
+  order: Uint32Array;        // 每格的步号，长度 warps*rows
+  deps: { start: Uint32Array; ids: Uint32Array };   // CSR：每段依赖第 r−1 行的哪几段
+}
+```
+- 硬规则 H1–H4 必须满足，会写成测试。软规则 S1、S2 尽量满足。
+- 结果是确定的。`mode: 'rows'` 时，order 和 v1 的逐行顺序完全一致。
+
+## 7. 决策事件 WeaveEvent
 
 ```ts
 type WeaveEventKind =
-  | 'run-start'      // 开一只新梭
-  | 'run-end'        // 这只梭织完，剪线留线头
-  | 'turn-slit'      // 在边界上折返，留下一个缝（1 行）
-  | 'slit-long'      // 一条缝持续到 ≥ slitMinRun 行，也就是需要标注的长缝；每条缝只在开始的那一行记一次
-  | 'join'           // 搭梭
-  | 'qiang'          // 这一行进入或离开一段戗带（data.sub）
-  | 'outline'        // 勾
-  | 'guan-step'      // 掼换了一级（data.level）
-  | 'jie';           // 结
+  | 'run-start' | 'run-end'      // 开一只新梭；织完一段，剪线留线头
+  | 'turn-slit'                  // 在边界上折返，留下 1 行缝
+  | 'slit-long'                  // 一条缝长到 ≥ slitMinRun 行；每条缝只记一次
+  | 'join'                       // 搭梭
+  | 'qiang' | 'outline' | 'guan-step' | 'jie'
+  | 'wait-below';                // 被 H1 挡住：上方这一段要等下方的色区先织到这一行
 
 interface WeaveEvent {
+  step: number;                  // 发生在第几步（按织造顺序）
   row: number;
-  pick?: 0 | 1;      // 这一行里的第几纬；不知道就省略
+  pick?: 0 | 1;
   kind: WeaveEventKind;
-  warp: number;      // 事件发生在哪根经线（或 gap）上
+  warp: number;                  // 事件发生在哪根经线或哪个间隙
   runId?: number;
   regionId?: number;
-  data?: Record<string, number | string>;
+  data?: Record<string, number | string>;   // 例：{ sub: 'mushu' }、{ level: 2 }、{ count: 17 }
 }
 ```
-- `events[row]` 先按 warp 从左到右排，再按 kind 在枚举里的顺序排。
-- 数量上限：每行最多 64 条，超出的合并成 `{kind, count}` 汇总。合并规则由 Codex 定，在 ACK 时说明。
-- 文案不在 weave 层。UI 用 `kind` 查中英文案。
+- `events[row]` 先按 step、再按 warp、最后按 kind 排序。
+- 每一步最多保留 8 条事件。超出的同类事件合并成一条，在 `data.count` 里记数量。
+- 织造层只给出事件码和参数，中英文案由界面层负责。
 
-## 7. 预览接口（技法卡片用）
-
+## 8. 预览接口（九宫格用）
 ```ts
 export function previewTechnique(
   t: RegionTechnique | BoundaryTechnique,
-  colors: [number, number] | number[],     // 预览用的颜色下标
+  colors: number[],                       // 预览用的颜色下标
   palette: Uint8Array,
   size?: { warps: number; rows: number },  // 默认 24×16
-): BuildResultV2;
+): BuildResult & { placeholder: boolean };
 ```
-- Codex 内部生成一块小画布：左右两色、中间是一条斜边加一段曲边，这样台阶和缝都能看到。然后对它套用这个技法。
-- 规则还没实现的子类型，返回平缂，并在 `stats` 里加上 `placeholder: true`。
+- 织造层内部生成一块小画布：两种颜色，中间是一条斜边加一段曲边，这样台阶缝也能看到。然后对它套用这个技法。
+- 规则还没实现时，返回平缂的结果，并把 `placeholder` 设为 true，界面要标明这是占位。
 
-## 8. 戗子类型参数（`BoundaryTechnique.params`）
+## 9. 戗子类型参数（`BoundaryTechnique.params`；默认值都是 TODO: verify）
 
-| 子类型 | 键 | 默认（TODO: verify） |
+| 子类型 | 键 | 默认 |
 | --- | --- | --- |
-| changduan 长短戗 | `period`：长短一组的周期（经距）；`ratio`：短齿比长齿 | 6, 0.5 |
-| mushu 木梳戗 | `pitch`：齿距（行数）；`length`：齿长（经距） | 2, 4 |
-| fengwei 凤尾戗 | `minLen`、`maxLen`：笔触长度（经距）；`rootRows`：根部厚度（行数）；`density` | 6, 30, 3, 0.35 |
-| xushi 虚实戗（P1） | `denseRows`、`sparseRows`：疏和密交替的行数 | 3, 3 |
-| hehua 合花戗（P1） | `tooth` | 2 |
+| changduan 长短戗 | `period`（经距）、`ratio`（短齿 / 长齿） | 6, 0.5 |
+| mushu 木梳戗 | `pitch`（行）、`length`（经距） | 2, 4 |
+| fengwei 凤尾戗 | `minLen`、`maxLen`（经距）、`rootRows`（行）、`density` | 6, 30, 3, 0.35 |
+| xushi 虚实戗（P1） | `denseRows`、`sparseRows`（行） | 3, 3 |
+| hehua 合花戗（P1） | `tooth`（经距） | 2 |
 
-包心戗的参数在 `RegionTechnique` 里（§3.3）。
-
-## 9. 变更记录
-
-- 2026-12-18 · Claude · **CONTRACT-CHANGE 2.0.0**：新增 §3–§8，改动见 §2。请 Codex 在 `docs/HANDOFF.md` 里回复 ACK，或回复 NACK 加修改意见。没收到 ACK 之前，双方都不写依赖 2.0.0 的代码。
+- Codex 的 Phase 4 实现映射到这里：`long` 和 `short` 对应长短戗，只是周期不同。
+- `comb` 不对应木梳戗：它的齿组接缝处会产生贯通的缝（Phase 4 review blocker），第 3 阶段按 V5 重写。

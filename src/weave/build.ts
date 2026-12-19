@@ -1,8 +1,9 @@
 /**
  * Pipeline: 画稿 -> grid -> palette -> 戗 -> 勾 -> shuttle passes -> slits -> joins.
  * Techniques change colours first, so passes and slits are derived from
- * the cloth as actually woven (qiang teeth break up vertical boundaries,
- * which is why they reduce slits).
+ * the cloth as actually woven. Qiang teeth split long slits into many short
+ * ones (every tooth tip is a turn-back next to the other colour): the
+ * longest slit gets shorter, the slit count usually goes up.
  */
 import { MAX_ROWS, MAX_WARPS } from './craft-constants';
 import {
@@ -24,6 +25,7 @@ import {
   applyQiang,
   applyTechniqueFlags,
   countOnes,
+  darkestIndex,
   paletteToLab,
   type OutlineOptions,
   type QiangOptions,
@@ -49,6 +51,8 @@ export interface BuildResult {
   join: Uint8Array;
   joinCount: number;
   qiangCells: number;
+  /** Cells where qiang was requested but the band could not hold a full period (left flat). */
+  qiangFallbackCells: number;
   outlineCells: number;
   stats: PlanStats;
   paletteCounts: Uint32Array;
@@ -84,8 +88,13 @@ export function buildWeave(img: RGBAImage, p: LoomParams): BuildResult {
   const t2 = performance.now();
   const cellAspect = 1 / p.rowRatio;
   const qi = applyQiang(q.indices, qCache.lab, qCache.paletteLab, warps, rows, cellAspect, p.qiang);
-  const ol = applyOutline(qi.color, qCache.paletteLab, warps, rows, p.outline);
-  const state = createState(warps, rows, cellAspect, q.palette, ol.color);
+  // Outlines follow the ORIGINAL contours (outline.ts contract), not the
+  // qiang teeth; the mask is then laid over the qiang result in the darkest thread.
+  const ol = applyOutline(q.indices, qCache.paletteLab, warps, rows, p.outline);
+  const woven = qi.color;
+  const dark = darkestIndex(qCache.paletteLab);
+  for (let i = 0; i < woven.length; i++) if (ol.outline[i]) woven[i] = dark;
+  const state = createState(warps, rows, cellAspect, q.palette, woven);
   applyTechniqueFlags(state, qi.qiang, ol.outline);
   const seg = computeSegments(state.color, warps, rows);
   state.segments = seg.segments;
@@ -105,6 +114,7 @@ export function buildWeave(img: RGBAImage, p: LoomParams): BuildResult {
     join,
     joinCount: countMask(join),
     qiangCells: countOnes(qi.qiang),
+    qiangFallbackCells: countOnes(qi.fallback),
     outlineCells: countOnes(ol.outline),
     stats: planStats(state, slit),
     paletteCounts: colourCounts(state.color, state.paletteSize),

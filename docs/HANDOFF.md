@@ -27,3 +27,31 @@
 - P0条目：**P0-01 交叉点的交替上下遮挡缺失**。视频21.017秒 `pass_008.jpg` 与32.508秒 `turn_beat_014.jpg` 显示去回程由不同组经线遮挡梭体。`cloth.frag:210,272,279–288` 在内部交叉中心有 `hWeft >= 0.6*rz > hWarp=0.24*rz`，只改变起伏而未交换前后层。建议先修规则驱动的几何/遮挡，用低密度诊断片核验正反面；不靠亮暗蒙版补画。此项M；初步可沿用位布局，新增工序状态另走契约review。
 - 对方需要知道的：视频清楚显示局部色区进度、往返引纬和随后反复压纬；建议后续独立表示pick、工作线身份、未压实与已完成状态，不能把row段数当物理梭子数量。线上可见Phase 3功能；集成分支技法仍为identity stub，规则分支未接入build，不能混称当前上线效果。
 - 未解决的：按用户要求运行 `git log --all --oneline -- docs/SPEC.md AGENTS.md src/contracts` 无记录，两个worktree也无这些文件或 `docs/kesi-reference.md`。用户允许先交付、原文到位后补核。SPEC映射表及“掼／结”定义均标“无法核对”；视频不足以判断戗、勾、搭梭细节、真丝光泽与真实生产速度。0秒显示1.5×，12秒显示2×，计数与速度换算须区别录屏时间和原片时间。
+
+### [2026-12-18T22:38:00-05:00] review-subagent — REVIEW
+- Scope：`phase4-qiang-outline@df3dbfd`（Codex：qiang.ts、outline.ts、两份测试、craft-constants 常量块、HANDOFF）与 `phase4-integration@43ddf18`（Claude：image-input.ts、build.ts 管线、techniques.ts 桩、main.ts / hud.ts / style.css / index.html / README），均以 `58e5b55` 为基线；在 `v2-integration@df654ca` 上审查。运行：`npx tsc --noEmit`（通过）、`npx vitest run`（5 文件 57 测试通过）、`npx vite build --outDir <scratchpad>`（通过）。另做：在 scratchpad 副本里把桩换成 `export { applyQiang, type QiangMode, type QiangOptions } from './qiang'` / `export { applyOutline, type OutlineOptions } from './outline'`（删掉本地重复类型），tsc / test / build 全部通过；用临时测试 `src/weave/zz_review_*.test.ts`（`vi.mock('./techniques')` 注入真实函数后跑 `buildWeave`）做了下面的测量，已删除，`git status` 无残留（`docs/SPEC.md` 的未提交改动不是本次审查产生的）。
+
+1. **越界** — 通过。Codex 只动了声明的 4 个新文件、craft-constants 末尾常量块和 HANDOFF；Claude 没碰 qiang.ts / outline.ts。两边都没加依赖（package.json 无变化）。图片输入对应 SPEC §4.1「可选：上传图片」。
+2. **契约一致性** — 问题。
+   - 通过的部分：桩与真实 API 的参数顺序、`QiangMode` 取值（off/long/short/comb）、`QiangOptions`（mode/bandWidth/toothLength/maxDeltaE）、`OutlineOptions`（enabled/width/minDeltaE）字段名完全一致，替换后可直接编译。build.ts:86 传入的是量化前的 cell Lab（`qCache.lab`，来自 `resampleToLab`，已按 row 0 在底部翻转）、按 palette 下标顺序的 Lab（`paletteToLab(q.palette)`）、`cellAspect = 1/rowRatio`，与 state.ts、CONTRACT §1/§3.1 一致。「index 0 最深」在 v1 成立：4–32 色 × 5 个 seed 共 30 组，`paletteToLab` 后 0 号的 L 都是最低（sRGB 取整没有打乱顺序）。技法优先级 勾 > 戗、搭梭覆盖两者，与 SPEC §3.2 一致；flags 位布局与 CONTRACT §1 一致。
+   - [should] build.ts:86 — 真实 `applyQiang` 多返回的 `fallback` 掩码被直接丢掉（桩的返回类型 techniques.ts:42 里本来就没有）。失败场景：用户把齿长调大（例如 band 8、tooth 20），戗全部退回平缂（实测 qiang 0、fallback 8370），HUD 只显示「qiang cells 0」，看不出为什么没效果；对照模式也拿不到 fallback。建议：BuildResult 加 `fallback` / `fallbackCells`，HUD 显示数量；v2 按 CONTRACT §5 写进 B 通道 bit 2。
+   - [should] build.ts:87 — `applyOutline` 收到的是戗之后的 `qi.color`，而 outline.ts 文件头和 Codex HANDOFF 都写的是在**原始**网格的边界上勾线。面板允许 戗 maxDeltaE（最高 60）大于 勾 minDeltaE（最低 5），这时每个戗齿都会被勾边。实测测试图（maxΔE 60、minΔE 20）：原始网格勾 5276 格，戗之后的网格勾 7303 格。建议：在 `q.indices` 上调用 `applyOutline`，再把 `outline` 掩码盖到 `qi.color` 上（被盖的格写最深色）；或者至少在 UI 上强制 minDeltaE ≥ maxDeltaE。
+   - [should，v2 前向] outline.ts:51 写死 `out[at] = 0`。CONTRACT 2.0 §3.1 规定 0 号槽是地色、不再按明度排序。失败场景：v2 画布上的勾线会被织成地色。建议：v2 迁移时改成按 Lab L 计算最深色，或者用参数传入勾线颜色（CONTRACT §3.3 `outline.color?`）。
+3. **边界情况** — 通过（另有一个 should）。用真实函数跑 `buildWeave` 检查了：2×1 网格（黑|白，comb + 勾）不抛错，勾 1 格；单色 4×4 图（k-means 产生 8 个重复色）qiang 0、勾 0、不抛错（重复 Lab 被 `delta === 0` 跳过）；palette L 排序（见上）。Codex 自带测试覆盖了 1 行、1 列、32 色、空网格、300 行（含 row 256）。
+   - [should] qiang.ts 的 `edge()` 对每条合格边扫 (bandWidth+1)×(bandWidth/cellAspect+1) 格。480×300 的噪声渐变图、32 色：band 12 / ΔE 30 用 182 ms，面板上限 band 40 / ΔE 60 用 1776 ms，每拖一次滑块主线程卡近 2 秒。建议：面板 band 上限降到 ~16，或者改成一次多源距离变换（两遍 chamfer / BFS），与边数无关。
+   - [nit] main.ts:166–169 — `rebuild` 在 `setTimeout` 里没有 try/catch。真实函数会对非法输入抛 RangeError（桩从不抛），抛错时画面停在旧状态、没有提示。image-input.ts:76 把 `onImage` 放在 try 里，所以 build 抛错会被报成「Could not read this image」。建议：在 rebuild 里 catch 并 toast，把解码和 build 的错误分开报。
+4. **禁止伪造** — 通过（另有一个 blocker）。戗和勾只改 palette 下标和 technique 位，分段、缝、搭梭都从改完色的网格重新推出；没有贴图、屏幕空间效果或随机数。HUD 只显示计数。
+   - [blocker] qiang.ts:135–146 木梳戗（comb）两个固定齿组的接缝，main.ts:183 在面板里公开了它。失败场景：混合比 1/2、tooth 3 时，24×12 小网格里 gap 2、5、8、11、14、17、20 每一行都是 A|B 边界，也就是每隔 L 经就有一条通高的缝，整条戗带被切成竖条。渐变图上 comb 的最长缝仍是 186 行（不开戗时也是 186），minRun 3 时总缝行数从 2046 升到 4260 / 5208。这与戗「消除长缝、混色」的作用相反，交给用户看会被当成正确的工艺。Codex 承认 comb 不在无缝保证里（qiang.ts:34），SPEC §6 也说 comb 要按 V5 重做。建议：在重做之前，从面板里拿掉「木梳戗」选项（或标成实验并默认隐藏）。
+   - [should] build.ts:1–6 和 README 都写「戗齿打断竖直边界，所以减少缝」，实测不成立。测试图（minRun 3，不勾）：缝数 57 → long 91 / short 154 / comb 263，总缝行数 1041 → 1110 / 1245 / 1937（Codex 默认 12/3/30 下 short 是 637 条、3158 行）。渐变图上 long/short 用 Codex 默认时确实降到 0，但用桩默认 8/4/25 时 long 仍有 506 条短缝。到 v2 的 `slitMinRun = 1`，每个齿尖都是缝（SPEC §3.3 本来就这样设计），缝数会大幅上升（渐变图 11 → 3704–8902）。建议：把说法改成「戗把长缝拆成短缝（最长缝变短）」，HUD 同时显示最长缝和缝数；v2 的统计口径按 SPEC §6.3 重新定。
+5. **常量出处** — 问题。
+   - Codex 的常量块（craft-constants.ts 末尾）每项都有 `TODO: verify`，通过。
+   - [blocker] techniques.ts:58–59 — `QIANG_DEFAULTS = { bandWidth: 8, toothLength: 4, maxDeltaE: 25 }`、`OUTLINE_DEFAULTS` 是放在 craft-constants 之外的工艺常量，没有出处，而且和 Codex 的 `QIANG_BAND_WIDTH_DEFAULT=12`、`QIANG_TOOTH_LENGTH_DEFAULT=3`、`QIANG_MAX_DELTA_E_DEFAULT=30` 不一致。换桩时如果只改函数，会留下两套互相矛盾的默认值，面板用的是没有出处的那套（效果也更差：渐变图 long 506 条缝对 0 条）。建议：换桩时同时删掉这两个 TEMP 常量，改成从 craft-constants 组装（`OUTLINE_WIDTH_DEFAULT`、`OUTLINE_MIN_DELTA_E_DEFAULT` 也一样）。
+   - [nit，main 上已有] hud.ts:23 在界面上显示 `≈ … cm at ${WARPS_PER_CM} warps/cm (TODO verify)`，属于 SPEC §2「界面不出现未核实数字」禁止的情况。建议：v2 UI 改版时去掉。
+   - [nit，v2] qiang.ts:77 `Math.max(3, …)` 的最小周期 3 是按 `slitMinRun = 3` 论证的；v2 默认 minRun 1 以后这个理由不再成立，要重新确认或改成参数。
+6. **测试与构建** — 通过（另有一个 should）。tsc / 57 个测试 / build 都通过，换桩后的副本也通过。Codex 的新规则有手算的 ASCII 小网格测试。
+   - [should] 没有任何测试覆盖 build.ts 的接线（传入量化前 Lab、fallback 去向、勾盖在戗上、technique 位）。桩是恒等函数，所以现在的测试在换桩前后都测不到集成。建议：换桩时加一个 `buildWeave` 小网格测试（两色竖边 + 已知 Lab 渐变），断言 qiangCells > 0、技法位、勾的颜色是最深色。
+
+**Blockers to fix before integration**
+1. techniques.ts:58–59 — 删掉 TEMP 默认值，换桩时改成从 craft-constants 的 Codex 常量组装（检查项 5）。
+2. main.ts:183 / qiang.ts:135–146 — 木梳戗在每个齿组接缝处产生通高的缝；按 V5 重做之前不要在面板里提供 comb（检查项 4）。
+（换桩本身没有阻碍：签名和类型一致，副本里替换后 tsc / test / build 全部通过。强烈建议同一批处理的 should：保存并显示 fallback、在原始网格上勾线、修正「减少缝」的说法、加 build 接线测试。）

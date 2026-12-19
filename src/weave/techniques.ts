@@ -1,62 +1,42 @@
 /**
  * Phase 4 technique stages: 戗 (qiang, comb-tooth blending) and 勾 (outline).
- *
- * The rules themselves live in qiang.ts and outline.ts, written on branch
- * `phase4-qiang-outline`. Until that branch is merged, this file provides
- * identity stubs with the agreed signatures, so the pipeline, panel and HUD
- * can be built and tested now. At merge time, replace the two stub functions
- * with re-exports from './qiang' and './outline' and move the defaults to
- * craft-constants.ts.
+ * The rules live in qiang.ts and outline.ts (Codex, df3dbfd); this module
+ * re-exports them and assembles the panel defaults from craft-constants.ts.
  */
 import { linearToLab, SRGB_TO_LINEAR_LUT } from './color';
+import {
+  OUTLINE_MIN_DELTA_E_DEFAULT,
+  OUTLINE_WIDTH_DEFAULT,
+  QIANG_BAND_WIDTH_DEFAULT,
+  QIANG_MAX_DELTA_E_DEFAULT,
+  QIANG_TOOTH_LENGTH_DEFAULT,
+} from './craft-constants';
+import type { OutlineOptions } from './outline';
+import type { QiangOptions } from './qiang';
 import { FLAG_TECHNIQUE_MASK, Technique, type WeaveState } from './state';
 
-export type QiangMode = 'off' | 'long' | 'short' | 'comb';
+export { applyQiang, type QiangMode, type QiangOptions } from './qiang';
+export { applyOutline, type OutlineOptions } from './outline';
 
-export interface QiangOptions {
-  mode: QiangMode;
-  /** Transition band width, warp pitches. */
-  bandWidth: number;
-  /** Base tooth length, warp pitches. */
-  toothLength: number;
-  /** Only colour pairs closer than this (ΔE, Lab) are blended. */
-  maxDeltaE: number;
+/** Off by default; dimensions from craft-constants (all TODO: verify there). */
+export const QIANG_DEFAULTS: QiangOptions = {
+  mode: 'off',
+  bandWidth: QIANG_BAND_WIDTH_DEFAULT,
+  toothLength: QIANG_TOOTH_LENGTH_DEFAULT,
+  maxDeltaE: QIANG_MAX_DELTA_E_DEFAULT,
+};
+export const OUTLINE_DEFAULTS: OutlineOptions = {
+  enabled: false,
+  width: OUTLINE_WIDTH_DEFAULT,
+  minDeltaE: OUTLINE_MIN_DELTA_E_DEFAULT,
+};
+
+/** Index of the palette entry with the lowest L* (ties: lower index). */
+export function darkestIndex(paletteLab: Float32Array): number {
+  let best = 0;
+  for (let i = 1; i < paletteLab.length / 3; i++) if (paletteLab[i * 3] < paletteLab[best * 3]) best = i;
+  return best;
 }
-
-export interface OutlineOptions {
-  enabled: boolean;
-  width: 1 | 2;
-  /** Boundaries at least this strong (ΔE, Lab) count as main contours. */
-  minDeltaE: number;
-}
-
-/** STUB until merge: identity. Contract: see the Codex brief / qiang.ts. */
-export function applyQiang(
-  color: Uint8Array,
-  _cellLab: Float32Array,
-  _paletteLab: Float32Array,
-  _warps: number,
-  _rows: number,
-  _cellAspect: number,
-  _opt: QiangOptions,
-): { color: Uint8Array; qiang: Uint8Array } {
-  return { color: color.slice(), qiang: new Uint8Array(color.length) };
-}
-
-/** STUB until merge: identity. Contract: see the Codex brief / outline.ts. */
-export function applyOutline(
-  color: Uint8Array,
-  _paletteLab: Float32Array,
-  _warps: number,
-  _rows: number,
-  _opt: OutlineOptions,
-): { color: Uint8Array; outline: Uint8Array } {
-  return { color: color.slice(), outline: new Uint8Array(color.length) };
-}
-
-/** TEMP defaults until the constants block lands in craft-constants.ts. */
-export const QIANG_DEFAULTS: QiangOptions = { mode: 'off', bandWidth: 8, toothLength: 4, maxDeltaE: 25 };
-export const OUTLINE_DEFAULTS: OutlineOptions = { enabled: false, width: 1, minDeltaE: 30 };
 
 /** Palette (sRGB bytes, 3 per entry) -> Lab floats. */
 export function paletteToLab(palette: Uint8Array): Float32Array {

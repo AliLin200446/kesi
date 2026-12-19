@@ -189,35 +189,23 @@ Silk rendering, all from the state texture (`src/render/shaders/cloth.frag`):
 - Flat mode ignores backlight and flip turning; it stays a plain reference.
 - Transmission values and the 0.04 tight gap are chosen by eye.
 
-### Phase 4 — in progress (two branches)
-Split between two agents by file so they can work in parallel:
+### Phase 4 — integrated on `v2-integration` (not on main)
+The two Phase 4 branches have been merged. Codex wrote `phase4-qiang-outline`: the rules in `qiang.ts` and `outline.ts`, with their tests. Claude wrote `phase4-integration`: the pipeline, image input, panel and HUD. Both were checked by an independent review subagent (see `docs/HANDOFF.md`).
 
-- `phase4-qiang-outline` (Codex): the rules, `src/weave/qiang.ts` and
-  `src/weave/outline.ts` with their tests, plus a constants block at the
-  end of `craft-constants.ts`.
-- `phase4-integration` (this branch): everything around them.
-  - **Pipeline order:** quantise → 戗 → 勾 → shuttle passes → slits →
-    joins. Techniques change colours first, so passes and slits come from
-    the cloth as woven. Qiang teeth break up vertical boundaries, so they
-    should reduce slits.
-  - `build.ts` caches the pre-quantisation Lab per cell (qiang needs the
-    continuous blend ratio) and the palette in Lab.
-  - Technique bits are recorded per cell (outline beats qiang; joins beat
-    both). Palette counts are taken from the woven colours.
-  - `src/weave/techniques.ts` holds the agreed signatures as **identity
-    stubs** until the Codex branch is merged. Then they become re-exports
-    and the TEMP defaults move to `craft-constants.ts`.
-  - **Image input** (`src/interact/image-input.ts`): drag & drop anywhere
-    (with an overlay), or 画稿 → "open image…", or back to the test
-    pattern. Images are decoded in the browser, downscaled to at most 1600
-    px on the long side, and flattened onto white. Errors show as a toast.
-    A 3000×1200 image weaves in about 110 ms.
-  - Panel controls for qiang (mode, band, tooth, max ΔE) and outline (on,
-    width, min ΔE). The HUD shows qiang and outline cell counts and the
-    source name.
-- A good stress case for qiang: a horizontal gradient quantises into
-  vertical bands, and every band edge becomes a full-height slit.
+- **Pipeline order:** quantise → 戗 → 勾 → shuttle passes → slits → joins.
+  - Qiang gets the Lab value each cell had before quantisation, plus the palette in Lab.
+  - Outline is traced on the **original** contours and then laid over the qiang result in the darkest thread, so the qiang teeth do not get outlined.
+- **Qiang does not reduce slits.** It splits long slits into many short ones, because every tooth tip is a turn-back next to the other colour. The longest slit gets shorter; the slit count usually goes up. This matches the pinholes in reference V7.
+- **Fallback:** if a qiang band is too narrow to hold one full period, it stays flat. The HUD reports those cells as *qiang fallback*.
+- **Defaults** come from `craft-constants.ts`. All of them are marked TODO: verify.
+- **Comb (木梳戗) is hidden from the panel.** Its two tooth banks leave a full-height slit at every bank seam, so it does not behave like the 木梳戗 in V5. It will be rewritten in v2 phase 3.
+- **Panel limits:** the qiang band width is capped at 16 warps. At 40 warps, a rebuild took about 1.8 s.
+- **Errors:** a build error now shows a toast and keeps the last cloth on screen. Decoding errors and weaving errors are reported separately.
+- **Image input:** drop an image anywhere, or use 画稿 → "open image…". It is downscaled so its long side is at most 1600 px, then flattened onto white. A 3000×1200 image weaves in about 110 ms.
 
-Still to do after merge: swap the stubs, check the invariants in the
-browser, measure slits with and without qiang, then 勾 / 戗 rendering
-review.
+### v2
+The UX is being rewritten as draw → choose techniques → weave → export. The spec is in `docs/SPEC.md`. Supporting documents:
+- craft reference: `docs/kesi-reference.md`
+- region scheduling design: `docs/REGION-SCHEDULING.md`
+- data contract 2.0.0: `docs/CONTRACT.md`
+- collaboration rules: `AGENTS.md`

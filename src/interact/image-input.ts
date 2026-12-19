@@ -72,11 +72,15 @@ export async function loadFile(
   onError: (msg: string) => void,
   name?: string,
 ): Promise<void> {
+  let img: RGBAImage;
   try {
-    onImage(await decodeImage(file), name ?? file.name ?? 'image');
+    img = await decodeImage(file);
   } catch (err) {
     onError(`Could not read this image (${(err as Error).message}).`);
+    return;
   }
+  // Outside the try: a failure while weaving is not a decoding error.
+  onImage(img, name ?? file.name ?? 'image');
 }
 
 /** Open a file picker; resolves after the chosen image is handled. */
