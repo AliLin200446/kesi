@@ -13,6 +13,9 @@ import {
   SLIT_MIN_RUN_DEFAULT,
   PICKS_PER_ROW_DEFAULT,
   WARP_COLOR_SRGB,
+  SLIT_WIDTH_DEFAULT,
+  JOIN_INTERVAL_DEFAULT,
+  MAX_SLIT_LENGTH_DEFAULT,
 } from './weave/craft-constants';
 import { renderHover, renderPalette, renderStats } from './ui/hud';
 
@@ -28,6 +31,9 @@ const loom: LoomParams = {
   paletteSize: PALETTE_SIZE_DEFAULT,
   slitMinRun: SLIT_MIN_RUN_DEFAULT,
   seed: 1,
+  joinMode: 'off',
+  joinInterval: JOIN_INTERVAL_DEFAULT,
+  maxSlitLength: MAX_SLIT_LENGTH_DEFAULT,
 };
 const view: ViewOptions = { showGrid: false, showSlits: false, sourceMix: 0, hoverRow: -1 };
 
@@ -47,7 +53,13 @@ const silk: SilkParams = {
   twist: 6,
   dyeJitter: 0.08,
   warpColor: WARP_COLOR_SRGB,
+  slitWidth: SLIT_WIDTH_DEFAULT,
+  backlight: 0,
+  backIntensity: 2.2,
+  flipTheta: 0,
 };
+// Targets that the animated values ease towards.
+const toggles = { backlit: false, flipped: false };
 const anim = { autoRotate: false, rotateSpeed: 12 };
 
 let build: BuildResult | null = null;
@@ -86,7 +98,7 @@ function rebuild(refit: boolean): void {
   if (refit) Object.assign(cam, fit());
   dirty = true;
   // Exposed for inspection from the console / automated checks.
-  (window as unknown as { kesi: unknown }).kesi = { build, cam, loom, view, silk, anim, renderer, markDirty: () => (dirty = true) };
+  (window as unknown as { kesi: unknown }).kesi = { build, cam, loom, view, silk, anim, toggles, rebuild, renderer, markDirty: () => (dirty = true) };
 }
 
 function resize(): void {
@@ -111,7 +123,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (!build) return;
   const dpr = window.devicePixelRatio || 1;
   const [x, y] = screenToCloth(cam, e.offsetX * dpr, e.offsetY * dpr, canvas.width, canvas.height);
-  const warp = Math.floor(x);
+  const W = build.state.warps;
+  const warp = toggles.flipped ? W - 1 - Math.floor(x) : Math.floor(x);
   const row = Math.floor(y / build.state.cellAspect);
   const inside = warp >= 0 && row >= 0 && warp < build.state.warps && row < build.state.rows;
   const hr = inside ? row : -1;
@@ -143,10 +156,15 @@ fLoom.add(loom, 'paletteSize', PALETTE_SIZE_RANGE[0], PALETTE_SIZE_RANGE[1], 1).
 fLoom.add(loom, 'seed', 1, 99, 1).name('k-means seed').onChange(() => later(false));
 const fTech = gui.addFolder('Techniques 技法');
 fTech.add(loom, 'slitMinRun', 1, 12, 1).name('缝 slit min run').onChange(() => later(false));
+fTech.add(silk, 'slitWidth', 0, 0.6, 0.01).name('缝宽 slit width').onChange(() => (dirty = true));
+fTech.add(loom, 'joinMode', { 关: 'off', 全部: 'all', 超长: 'threshold' }).name('搭梭 join').onChange(() => later(false));
+fTech.add(loom, 'joinInterval', 2, 24, 1).name('搭梭间隔 interval').onChange(() => later(false));
+fTech.add(loom, 'maxSlitLength', 2, 80, 1).name('缝长上限 max slit').onChange(() => later(false));
 const fView = gui.addFolder('View 视图');
 fView.add(view, 'showGrid').name('网格 grid').onChange(() => (dirty = true));
 fView.add(view, 'showSlits').name('标缝 mark slits').onChange(() => (dirty = true));
 fView.add(view, 'sourceMix', 0, 1, 0.01).name('画稿 drawing').onChange(() => (dirty = true));
+fView.add({ flip: () => { toggles.flipped = !toggles.flipped; dirty = true; } }, 'flip').name('翻面 flip');
 fView.add({ reset: () => { setCam(fit()); dirty = true; } }, 'reset').name('复位 fit view');
 
 const fLight = gui.addFolder('Light 光');
@@ -161,6 +179,8 @@ fLight.add(silk, 'ambient', 0, 1, 0.01).name('环境 ambient').onChange(redraw);
 fLight.add(silk, 'sheen', 0, 3, 0.01).name('丝光 sheen').onChange(redraw);
 fLight.add(silk, 'sheenShift', 0, 1, 0.01).name('瓣距 sheen shift').onChange(redraw);
 fLight.add(silk, 'exposure', 0.2, 3, 0.01).name('曝光 exposure').onChange(redraw);
+fLight.add(toggles, 'backlit').name('逆光 backlight').onChange(redraw);
+fLight.add(silk, 'backIntensity', 0.2, 6, 0.01).name('背光强度 back light').onChange(redraw);
 const fThread = gui.addFolder('Thread 丝线');
 fThread.add(silk, 'picksPerRow', 1, 4, 1).name('每行纬数 picks/row').onChange(redraw);
 fThread.add(silk, 'fibers', 3, 24, 1).name('丝数 filaments').onChange(redraw);
@@ -174,6 +194,24 @@ let last = performance.now();
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  // Ease toggled states: backlight fades, flip turns the cloth over.
+  const ease = (cur: number, target: number, rate: number) => {
+    const d = target - cur;
+    return Math.abs(d) < 1e-3 ? target : cur + d * Math.min(1, rate * dt);
+  };
+  const bTarget = toggles.backlit ? 1 : 0;
+  if (silk.backlight !== bTarget) {
+    silk.backlight = ease(silk.backlight, bTarget, 5);
+    dirty = true;
+  }
+  const fTarget = toggles.flipped ? Math.PI : 0;
+  if (silk.flipTheta !== fTarget) {
+    // Constant angular speed, ~0.9 s for a half turn.
+    const step = (Math.PI / 0.9) * dt;
+    const d = fTarget - silk.flipTheta;
+    silk.flipTheta = Math.abs(d) <= step ? fTarget : silk.flipTheta + Math.sign(d) * step;
+    dirty = true;
+  }
   if (anim.autoRotate) {
     silk.lightAzimuth = (silk.lightAzimuth + anim.rotateSpeed * dt) % 360;
     dirty = true;

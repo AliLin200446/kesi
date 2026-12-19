@@ -3,8 +3,13 @@
 //   cell (warp w, row r) -> palette colour, flags, segment, woven
 //   row r is woven as uPicksPerRow picks; pick p goes over warp w when
 //   (w + p) is odd and under it otherwise (plain weave, weft-faced).
+//   At the end of a segment (colour change, selvedge, unwoven neighbour)
+//   the weft turns: a U-turn into its partner pick of the same round trip,
+//   or a rounded cap. Where the boundary is a slit, the turn stops short and
+//   leaves an open gap. A join (搭梭) closes the gap: on even picks the
+//   left colour crosses over and wraps the right cell's warp.
 // Geometry is a height field built from those rules; normals are analytic;
-// sheen is a two-lobe Kajiya-Kay model with the tangent along the weft.
+// sheen is a two-lobe Kajiya-Kay model along the local fibre direction.
 //
 // Output is linear in the thread colour:  radiance = thread * A + B.
 // uPass 1 renders A and B over one periodic unit (2 warps x 2 picks) into a
@@ -36,6 +41,8 @@ uniform float uAmbient;
 uniform float uSheen;
 uniform float uSheenShift;
 uniform float uExposure;
+uniform float uBacklight;    // 0 = front lit, 1 = held against the light
+uniform vec3 uBackColor;     // light behind the cloth (radiance)
 
 uniform float uPicksPerRow;
 uniform float uFibers;       // filaments across one pick
@@ -44,6 +51,8 @@ uniform float uWeftFill;     // fraction of the pick height the weft fills
 uniform float uTwist;        // fibre angle against the weft axis (slope)
 uniform float uDyeJitter;
 uniform vec3 uWarpColor;     // linear
+uniform float uSlitWidth;    // open slit gap, warp pitches
+uniform float uFlipTheta;    // 0 = face, PI = back; in between: turning
 
 uniform float uShowGrid;
 uniform float uShowSlits;
@@ -56,9 +65,20 @@ layout(location = 1) out vec4 outB;
 const float PI = 3.14159265;
 const uint FLAG_SLIT_LEFT = 4u;
 const uint FLAG_SLIT_RIGHT = 8u;
+const uint FLAG_JOIN_LEFT = 16u;
+const uint FLAG_JOIN_RIGHT = 32u;
 const vec3 BG = vec3(0.0012, 0.0012, 0.0014);
 const vec3 GAP = vec3(0.004, 0.0035, 0.003); // seen through the cloth: the dark loom behind
 const vec3 SLIT_MARK = vec3(0.95, 0.10, 0.06);
+const float WARP_R = 0.3;      // warp half-width, warp pitches
+const float CLOSED_GAP = 0.04; // a boundary that is not a slit: wefts packed tight
+const float SILK_TRANS = 0.16; // weft transmission at its thinnest (backlight)
+
+// Gap kinds: what is seen where there is no weft.
+const int GAP_CLOSED = 0;  // short colour boundary, packed tight
+const int GAP_SLIT = 1;    // open slit
+const int GAP_OPEN = 2;    // selvedge / unwoven: nothing but warp
+const int GAP_SEAM = 3;    // between two picks
 
 // ---------- utilities ----------
 uint pcg(uint v) {
@@ -80,20 +100,25 @@ vec3 tonemap(vec3 x) {
   return min(x, vec3(k)) + (1.0 - k) * (1.0 - exp(-over / (1.0 - k)));
 }
 
-// Rotate a linear RGB colour about the grey axis (small hue shift).
 vec3 hueRotate(vec3 c, float a) {
   const vec3 k = vec3(0.57735);
   float ca = cos(a);
   return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
 }
 
+vec3 rotY(vec3 v, float a) {
+  float c = cos(a), s = sin(a);
+  return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+}
+
+bool backSide() { return uFlipTheta > 0.5 * PI; }
+
 // ---------- state ----------
 bool insideCloth(vec2 cellF) {
   return all(greaterThanEqual(cellF, vec2(0.0))) && all(lessThan(cellF, uGrid));
 }
 
-// Thread colour of a cell with per-pass dye variation: one shuttle pass
-// (row, segment) is one length of thread, so it gets one random offset.
+// One shuttle pass (row, segment) is one length of thread: one dye offset.
 vec3 threadColor(uvec4 s, int row) {
   vec3 c = texelFetch(uPalette, ivec2(int(s.r), 0), 0).rgb;
   if (uMode == 0) return c;
@@ -101,6 +126,43 @@ vec3 threadColor(uvec4 s, int row) {
   float h2 = hash2(uint(row) * 2u + 1u, s.b) - 0.5;
   c *= 1.0 + 0.9 * uDyeJitter * h1;
   return max(hueRotate(c, 0.6 * uDyeJitter * h2), 0.0);
+}
+
+// ---------- one pick in one cell ----------
+// How the weft ends at a side of the cell.
+const int END_NONE = 0;    // continues into the neighbour
+const int END_CAP = 1;     // rounded turn
+const int END_U_UP = 2;    // U-turn into the pick above (same round trip)
+const int END_U_DOWN = 3;  // U-turn into the pick below
+
+struct Pick {
+  bool weft;       // is there weft at all (woven)
+  float xL, xR;    // weft extent, cell-local x
+  int endL, endR;
+  int gapL, gapR;  // what lies beyond each end
+};
+
+Pick continuing(bool weft) {
+  Pick p;
+  p.weft = weft;
+  p.xL = -1.0;
+  p.xR = 2.0;
+  p.endL = END_NONE;
+  p.endR = END_NONE;
+  p.gapL = GAP_CLOSED;
+  p.gapR = GAP_CLOSED;
+  return p;
+}
+
+// Picks of one row pair up into round trips: (0,1) turn at the right end,
+// (1,2) at the left end, and so on. A pick with no partner gets a cap.
+int turnRight(int k, int ppr) {
+  if (k % 2 == 0) return k + 1 < ppr ? END_U_UP : END_CAP;
+  return END_U_DOWN;
+}
+int turnLeft(int k, int ppr) {
+  if (k % 2 == 1) return k + 1 < ppr ? END_U_UP : END_CAP;
+  return k > 0 ? END_U_DOWN : END_CAP;
 }
 
 // ---------- silk ----------
@@ -111,104 +173,292 @@ float kk(vec3 T, vec3 H, float e) {
   return pow(sqrt(max(1.0 - th * th, 0.0)), e);
 }
 
-// Shading at a point in cell coordinates. `weft` = is there a weft here
-// (woven). `detail` in 0..1 fades the filament structure out when a
-// filament is under ~2 px.
-Shade silk(vec2 cellF, bool weft, float detail) {
-  float ppr = uPicksPerRow;
+Shade gapShade(int kind) {
+  float trans = kind == GAP_SLIT || kind == GAP_OPEN ? 1.0 : kind == GAP_CLOSED ? 0.22 : 0.05;
+  Shade o;
+  o.A = vec3(0.0);
+  o.B = GAP * (1.0 - 0.85 * uBacklight) + uBacklight * trans * uBackColor;
+  return o;
+}
+
+// Bring a cloth-space vector into view space: mirror for the back, then
+// rotate by the turning angle.
+vec3 toView(vec3 v) {
+  bool back = backSide();
+  if (back) v.x = -v.x;
+  return rotY(v, back ? uFlipTheta - PI : uFlipTheta);
+}
+
+// Shading of one pick at a point. `detail` (0..1) fades filaments out when
+// one is under ~2 px.
+Shade silk(vec2 cellF, Pick pk, float detail) {
+  int ppr = int(uPicksPerRow);
   float row = floor(cellF.y);
-  float pf = fract(cellF.y) * ppr;
+  float pf = fract(cellF.y) * uPicksPerRow;
   float k = floor(pf);
   float v = fract(pf);
-  float pick = row * ppr + k;
-  float pickH = uCellAspect / ppr;          // physical pick height, warp units
+  float pick = row * uPicksPerRow + k;
+  float pickH = uCellAspect / uPicksPerRow;  // physical pick height, warp units
+  float fx = fract(cellF.x);
+  float y = (v - 0.5) * pickH;                // from the pick's centre line
 
-  // Warp coordinate: warp centres at integers.
+  // Undulation: over a warp the weft rides high. The back side sees the
+  // other face, so over and under swap.
   float s = cellF.x - 0.5;
-  float phase = PI * (s + pick + 1.0);      // cos = +1 on top of an over-warp
-
-  // --- weft: elliptic cylinder across the pick, undulating along x ---
-  float rz = uRelief * 0.5 * pickH;
-  float u = (2.0 * v - 1.0) / uWeftFill;
-  float prof2 = 1.0 - u * u;
-  float prof = sqrt(max(prof2, 0.0));
+  float flip = backSide() ? 1.0 : 0.0;
+  float phase = PI * (s + pick + 1.0 + flip);
   float und = 0.8 + 0.2 * cos(phase);
-  float hWeft = weft && prof2 > 0.0 ? rz * prof * und : -1.0;
-  float profC = max(prof, 0.08);
-  float dWdv = rz * und * (-u / profC) * (2.0 / uWeftFill);
-  float dWdx = rz * prof * (-0.2 * PI * sin(phase));
+  float dund = -0.2 * PI * sin(phase);
 
-  // Filaments: small round ridges across the pick, each with its own tone.
-  float ff = v * uFibers;
+  // --- weft tube: find the across-coordinate a in [-1, 1] ---
+  float rz = uRelief * 0.5 * pickH;
+  float tr = 0.5 * pickH * uWeftFill;         // tube half-width
+  float Rc = 0.5 * pickH;                     // U-turn centre-line radius
+  bool inWeft = pk.weft && fx >= pk.xL && fx <= pk.xR;
+  // Direction of travel: even picks go right, odd picks come back left.
+  // Tangent and the filament order follow the thread through its turns,
+  // so the sheen (which depends on the tangent's sense) stays continuous.
+  float dir = mod(pick, 2.0) < 0.5 ? 1.0 : -1.0;
+  float a = dir * y / tr;                       // across-coordinate, -1..1
+  vec2 gdir = vec2(0.0, dir);                 // direction of increasing a
+  vec2 t2 = vec2(dir, 0.0);                     // along the thread
+
+  if (inWeft) {
+    float split = pk.endL != END_NONE && pk.endR != END_NONE ? 0.5 * (pk.xL + pk.xR)
+                : pk.endR != END_NONE ? -1.0 : 2.0;
+    int end = fx >= split ? pk.endR : pk.endL;
+    float dirX = fx >= split ? 1.0 : -1.0;    // +1 at the right end
+    float tip = fx >= split ? pk.xR : pk.xL;
+    if (end == END_CAP) {
+      float cx = tip - dirX * tr;
+      if ((fx - cx) * dirX > 0.0) {
+        float sy = y >= 0.0 ? 1.0 : -1.0;
+        vec2 q = vec2(fx - cx, y);
+        float r = length(q);
+        a = dir * sy * r / tr;
+        gdir = dir * sy * q / max(r, 1e-4);
+        t2 = -vec2(-gdir.y, gdir.x);
+      }
+    } else if (end == END_U_UP || end == END_U_DOWN) {
+      float ys = end == END_U_UP ? Rc : -Rc;  // seam with the partner pick
+      float cx = tip - dirX * (Rc + tr);
+      if ((fx - cx) * dirX > 0.0) {
+        // The outer edge of the U is one edge of the thread: a = -1 when
+        // the lower pick travels right (right-hand turns), +1 otherwise.
+        float lowerPick = end == END_U_UP ? pick : pick - 1.0;
+        float sg = mod(lowerPick, 2.0) < 0.5 ? -1.0 : 1.0;
+        vec2 q = vec2(fx - cx, y - ys);
+        float r = length(q);
+        a = sg * (r - Rc) / tr;
+        gdir = sg * q / max(r, 1e-4);
+        float side = y - ys >= 0.0 ? 1.0 : -1.0;
+        t2 = vec2(-gdir.y, gdir.x) * (-dir * sg * side);
+      }
+    }
+  }
+  float prof2 = 1.0 - a * a;
+  float prof = sqrt(max(prof2, 0.0));
+  float profC = max(prof, 0.08);
+
+  // Filaments: small ridges across the tube, each with its own tone.
+  float ff = (clamp(a, -1.0, 1.0) * 0.5 + 0.5) * uFibers;
   float fi = floor(ff);
   float fl = 2.0 * fract(ff) - 1.0;
   float fprof = sqrt(max(1.0 - fl * fl, 0.0));
   float fAmp = 0.025 * rz * detail;
-  hWeft += fAmp * fprof;
-  dWdv += fAmp * (-fl / max(fprof, 0.15)) * 2.0 * uFibers;
   float fh = hash2(uint(fi) + 17u, uint(pick) + 101u);
   float fiberTone = mix(1.0, 0.86 + 0.28 * fh, detail);
 
+  float hWeft = inWeft && prof2 > 0.0 ? rz * prof * und + fAmp * fprof : -1.0;
+  float dHda = rz * und * (-a / profC) + fAmp * (-fl / max(fprof, 0.15)) * uFibers;
+  vec2 grad = (dHda / tr) * gdir + vec2(rz * prof * dund, 0.0);
+
   // --- warp: thin cylinder, sits lower than the weft crown ---
   float ds = s - floor(s + 0.5);
-  float rw = 0.3;
-  float wq = 1.0 - (ds * ds) / (rw * rw);
-  float rwz = weft ? 0.24 * rz : 0.5 * rz;
+  float wq = 1.0 - (ds * ds) / (WARP_R * WARP_R);
+  float rwz = pk.weft ? 0.24 * rz : 0.5 * rz;
   float hWarp = wq > 0.0 ? rwz * sqrt(wq) : -1.0;
 
   vec3 L = uLightDir;
   vec3 V = vec3(0.0, 0.0, 1.0);
   vec3 H = normalize(L + V);
+  float front = 1.0 - 0.85 * uBacklight;
   Shade o;
 
   if (hWeft >= hWarp && hWeft > 0.0) {
-    vec3 N = normalize(vec3(-dWdx, -dWdv / pickH, 1.0));
-    vec3 T = normalize(vec3(1.0, uTwist, dWdx));
+    vec3 N = normalize(vec3(-grad, 1.0));
+    float tw = atan(uTwist);
+    vec2 tt = vec2(t2.x * cos(tw) - t2.y * sin(tw), t2.x * sin(tw) + t2.y * cos(tw));
+    vec3 T = vec3(tt, dot(grad, tt));
     T = normalize(T - N * dot(T, N));
+    N = toView(N);
+    T = toView(T);
     float ao = mix(0.45, 1.0, prof) * mix(0.82, 1.0, und);
     float nl = dot(N, L);
     float diff = max(nl, 0.0);
     float shadow = smoothstep(-0.15, 0.25, nl);
-    // Two lobes (triangular silk cross-section): a near-white primary
-    // and a thread-coloured secondary shifted further along the normal.
+    // Two lobes (triangular silk cross-section): a sharp half-tinted
+    // primary and a thread-coloured secondary shifted along the normal.
     float jit = (fh - 0.5) * 0.25 * detail;
     vec3 T1 = normalize(T + N * (-0.35 * uSheenShift + jit));
     vec3 T2 = normalize(T + N * (uSheenShift + jit));
     float s1 = kk(T1, H, 220.0) * shadow;
     float s2 = kk(T2, H, 28.0) * shadow;
     float aoS = sqrt(ao);
-    o.A = uLightColor * (fiberTone * ao * (uAmbient + diff) + uSheen * aoS * (0.5 * s1 + 0.5 * s2));
-    o.B = uLightColor * uSheen * aoS * 0.5 * s1;
+    // Backlight: silk is translucent, most at the thin edges of a pick.
+    float trans = SILK_TRANS * exp(-2.2 * prof * und) * fiberTone;
+    o.A = front * uLightColor * (fiberTone * ao * (uAmbient + diff) + uSheen * aoS * (0.5 * s1 + 0.5 * s2))
+        + uBacklight * trans * uBackColor;
+    o.B = front * uLightColor * uSheen * aoS * 0.5 * s1;
   } else if (hWarp > 0.0) {
     // Raw silk: matte, cylindrical along y.
-    float dHdx = -rwz * (ds / (rw * rw)) / max(sqrt(wq), 0.12);
-    vec3 N = normalize(vec3(-dHdx, 0.0, 1.0));
-    float ao = weft ? 0.35 : 0.9;
+    float dHdx = -rwz * (ds / (WARP_R * WARP_R)) / max(sqrt(wq), 0.12);
+    vec3 N = toView(normalize(vec3(-dHdx, 0.0, 1.0)));
+    float ao = pk.weft ? 0.35 : 0.9;
     o.A = vec3(0.0);
-    o.B = uWarpColor * uLightColor * ao * (uAmbient + max(dot(N, L), 0.0));
+    o.B = front * uWarpColor * uLightColor * ao * (uAmbient + max(dot(N, L), 0.0))
+        + uBacklight * 0.18 * (1.0 - 0.6 * sqrt(wq)) * uWarpColor * uBackColor;
   } else {
-    o.A = vec3(0.0);
-    o.B = GAP;
+    int kind = !pk.weft ? GAP_OPEN : fx < pk.xL ? pk.gapL : fx > pk.xR ? pk.gapR : GAP_SEAM;
+    o = gapShade(kind);
   }
   return o;
 }
 
-// Full radiance of one sample point on screen.
+// ---------- back side: thread tails ----------
+// Where a colour patch starts or ends, the thread is cut and its tail is
+// left on the back. A row starts a patch when the cell below at the
+// segment's left end has another colour; it ends one when the cell above
+// does. Tails are drawn from the left turn, lying over the cell.
+vec3 tails(vec2 cellF, ivec2 c, uvec4 st, float xTip, vec3 thread, vec3 col, float detail) {
+  uvec4 below = c.y > 0 ? texelFetch(uState, c - ivec2(0, 1), 0) : uvec4(255u);
+  uvec4 above = c.y + 1 < int(uGrid.y) ? texelFetch(uState, c + ivec2(0, 1), 0) : uvec4(255u);
+  bool starts = below.r != st.r;
+  bool ends = above.r != st.r;
+  if (!starts && !ends) return col;
+  float pickH = uCellAspect / uPicksPerRow;
+  vec2 P = vec2(fract(cellF.x), fract(cellF.y) * uCellAspect);
+  vec3 L = uLightDir;
+  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+  for (int e = 0; e < 2; e++) {
+    if ((e == 0 && !starts) || (e == 1 && !ends)) continue;
+    // Start: first pick; end: last pick.
+    float yo = e == 0 ? 0.5 * pickH : uCellAspect - 0.5 * pickH;
+    vec2 O = vec2(xTip, yo);
+    for (int i = 0; i < 3; i++) {
+      uint seed = uint(c.y) * 977u + st.b * 131u + uint(e * 7 + i);
+      float h1 = hash2(seed, 11u), h2 = hash2(seed, 23u), h3 = hash2(seed, 37u), h4 = hash2(seed, 41u);
+      float ang = (h1 - 0.5) * 1.4;
+      vec2 d = vec2(cos(ang), sin(ang));
+      float len = min(0.3 + 0.55 * h2, (0.98 - O.x) / max(d.x, 0.2));
+      vec2 nrm = vec2(-d.y, d.x);
+      vec2 rel = P - O;
+      float t = clamp(dot(rel, d) / len, 0.0, 1.0);
+      float bend = (h3 - 0.5) * 0.25 * sin(PI * t);
+      float dist = abs(dot(rel, nrm) - bend);
+      if (dot(rel, d) < 0.0 || dot(rel, d) > len) continue;
+      float w = 0.028 + 0.012 * h4;
+      float aa = 1.0 / uScale;              // one pixel, warp units
+      float cover = (1.0 - smoothstep(w - aa, w + aa, dist)) * detail;
+      if (cover <= 0.0) continue;
+      float across = clamp(dist / w, 0.0, 1.0) * sign(dot(rel, nrm) - bend);
+      vec3 N = toView(normalize(vec3(nrm * across * 0.9, 1.0)));
+      vec3 T = toView(vec3(d, 0.0));
+      float front = 1.0 - 0.85 * uBacklight;
+      vec3 tc = front * uLightColor * (thread * (uAmbient + max(dot(N, L), 0.0)) + uSheen * 0.4 * kk(T, H, 40.0))
+              + uBacklight * SILK_TRANS * 0.5 * thread * uBackColor;
+      col = mix(col, tc, cover * (1.0 - 0.4 * t));  // tips fray thinner
+    }
+  }
+  return col;
+}
+
+// Does the segment containing cell cc (colour col) also turn at its left
+// end in this same column? Then the shuttle carries on into that row.
+bool leftEndHere(ivec2 cc, uint col) {
+  if (cc.y < 0 || cc.y >= int(uGrid.y)) return false;
+  uvec4 s = texelFetch(uState, cc, 0);
+  if (s.a == 0u || s.r != col) return false;
+  if (cc.x == 0) return true;
+  uvec4 l = texelFetch(uState, cc - ivec2(1, 0), 0);
+  return l.a == 0u || l.r != col;
+}
+
+// ---------- full radiance of one screen sample ----------
 vec3 sampleCloth(vec2 cellF, float detail) {
   if (!insideCloth(cellF)) return BG;
   ivec2 c = ivec2(cellF);
   uvec4 st = texelFetch(uState, c, 0);
   vec3 thread = threadColor(st, c.y);
   if (uMode == 0) return st.a == 0u ? mix(BG, thread, 0.15) : thread;
-  Shade sh = silk(cellF, st.a != 0u, detail);
-  return thread * sh.A + sh.B;
+
+  int W = int(uGrid.x);
+  uvec4 sl = c.x > 0 ? texelFetch(uState, c - ivec2(1, 0), 0) : uvec4(255u, 0u, 0u, 0u);
+  uvec4 sr = c.x + 1 < W ? texelFetch(uState, c + ivec2(1, 0), 0) : uvec4(255u, 0u, 0u, 0u);
+  bool woven = st.a != 0u;
+  bool endL = sl.a == 0u || sl.r != st.r;
+  bool endR = sr.a == 0u || sr.r != st.r;
+  int ppr = int(uPicksPerRow);
+  int k = int(fract(cellF.y) * uPicksPerRow);
+  bool even = k % 2 == 0;
+  float fx = fract(cellF.x);
+  float halfSlit = 0.5 * uSlitWidth;
+  float halfClosed = 0.5 * CLOSED_GAP;
+  float wrapTip = 0.5 + WARP_R + 0.12;      // weft wrapped round this cell's warp
+
+  Pick pk = continuing(woven);
+  if (woven && endR) {
+    bool selv = sr.a == 0u;
+    bool slit = (st.g & FLAG_SLIT_RIGHT) != 0u;
+    bool join = (st.g & FLAG_JOIN_RIGHT) != 0u;
+    if (!(join && even)) {                   // even picks of a join cross over
+      pk.xR = selv ? wrapTip : 1.0 - (slit ? halfSlit : halfClosed);
+      pk.endR = join ? END_CAP : turnRight(k, ppr);
+      pk.gapR = selv ? GAP_OPEN : slit ? GAP_SLIT : GAP_CLOSED;
+    }
+  }
+  if (woven && endL) {
+    bool selv = sl.a == 0u;
+    bool slit = (st.g & FLAG_SLIT_LEFT) != 0u;
+    bool join = (st.g & FLAG_JOIN_LEFT) != 0u;
+    if (join && even) {
+      // 搭梭: the left colour wraps this cell's warp on this pick.
+      if (fx < wrapTip + halfClosed) {
+        Pick ip = continuing(true);
+        ip.xR = wrapTip;
+        ip.endR = END_CAP;
+        ip.gapR = GAP_CLOSED;
+        Shade sh = silk(cellF, ip, detail);
+        return threadColor(sl, c.y) * sh.A + sh.B;
+      }
+      pk.xL = wrapTip + CLOSED_GAP;
+      pk.endL = END_CAP;
+      pk.gapL = GAP_CLOSED;
+    } else {
+      pk.xL = selv ? 1.0 - wrapTip : (slit ? halfSlit : halfClosed);
+      pk.endL = join ? END_CAP : turnLeft(k, ppr);
+      // The last pick of a row turns up into the next row, and the first
+      // pick turns down from the previous one, when that row ends here too.
+      if (!join && pk.endL == END_CAP && !selv) {
+        if (k == ppr - 1 && k % 2 == 1 && leftEndHere(c + ivec2(0, 1), st.r)) pk.endL = END_U_UP;
+        else if (k == 0 && leftEndHere(c - ivec2(0, 1), st.r)) pk.endL = END_U_DOWN;
+      }
+      pk.gapL = selv ? GAP_OPEN : slit ? GAP_SLIT : GAP_CLOSED;
+    }
+  }
+  Shade sh = silk(cellF, pk, detail);
+  vec3 col = thread * sh.A + sh.B;
+  if (backSide() && woven && endL && detail > 0.0) col = tails(cellF, c, st, pk.xL, thread, col, detail);
+  return col;
 }
 
 // Far field: average thread colour over the footprint times the averaged
-// response of the periodic unit.
+// response of the periodic unit, with open slits mixed in by their width
+// so they stay visible (and glow against the light) when sub-pixel.
 vec3 farCloth(vec2 cellF, vec2 footprint, bool filtered) {
   vec3 FA = textureLod(uFarA, vec2(0.5), uFarLod).rgb * uFarDecode;
   vec3 FB = textureLod(uFarB, vec2(0.5), uFarLod).rgb * uFarDecode;
+  vec3 slitRad = gapShade(GAP_SLIT).B;
   int n = filtered ? 4 : 1;
   vec3 acc = vec3(0.0);
   for (int j = 0; j < n; j++) {
@@ -219,7 +469,9 @@ vec3 farCloth(vec2 cellF, vec2 footprint, bool filtered) {
       ivec2 c = ivec2(p);
       uvec4 st = texelFetch(uState, c, 0);
       vec3 thread = threadColor(st, c.y);
-      acc += uMode == 0 ? thread : thread * FA + FB;
+      if (uMode == 0) { acc += thread; continue; }
+      float gf = 0.5 * uSlitWidth * (float((st.g & FLAG_SLIT_LEFT) != 0u) + float((st.g & FLAG_SLIT_RIGHT) != 0u));
+      acc += mix(thread * FA + FB, slitRad, gf);
     }
   }
   return acc / float(n * n);
@@ -228,32 +480,39 @@ vec3 farCloth(vec2 cellF, vec2 footprint, bool filtered) {
 void main() {
   if (uPass == 1) {
     // One periodic unit: 2 warps x 2 picks, filaments fully resolved.
-    vec2 t = gl_FragCoord.xy / uViewport;                 // 0..1
+    vec2 t = gl_FragCoord.xy / uViewport;
     vec2 cellF = vec2(t.x * 2.0, t.y * 2.0 / uPicksPerRow);
-    Shade sh = silk(cellF, true, 1.0);
+    Shade sh = silk(cellF, continuing(true), 1.0);
     outColor = vec4(sh.A / uFarDecode, 1.0);
     outB = vec4(sh.B / uFarDecode, 1.0);
     return;
   }
 
   vec2 p = (gl_FragCoord.xy - 0.5 * uViewport) / uScale + uCenter;
+  // Turning over: squash about the cloth's centre line, mirror on the back.
+  float squash = abs(cos(uFlipTheta));
+  float cx = 0.5 * uGrid.x;
+  if (squash < 0.999) {
+    if (abs(p.x - cx) > squash * cx) { outColor = vec4(toSrgb(BG), 1.0); return; }
+    p.x = cx + (p.x - cx) / max(squash, 1e-3);
+  }
+  if (backSide()) p.x = 2.0 * cx - p.x;
+
   vec2 cellF = vec2(p.x, p.y / uCellAspect);
-  vec2 cellPx = vec2(uScale, uScale * uCellAspect);
+  vec2 cellPx = vec2(uScale * squash, uScale * uCellAspect);
   float pickPx = cellPx.y / uPicksPerRow;
-  vec2 footprint = 1.0 / cellPx;                           // one pixel, in cells
+  vec2 footprint = 1.0 / max(cellPx, vec2(1e-3));
 
   vec3 col;
   if (uMode == 0) {
     col = farCloth(cellF, footprint, min(cellPx.x, cellPx.y) < 2.0);
   } else {
-    // How much thread structure the screen can resolve.
     float t = smoothstep(1.5, 5.0, min(cellPx.x, pickPx));
     float detail = smoothstep(1.5, 3.0, pickPx * uWeftFill / uFibers);
     vec3 far = t < 1.0 ? farCloth(cellF, footprint, min(cellPx.x, cellPx.y) < 2.0) : vec3(0.0);
     vec3 near = vec3(0.0);
     if (t > 0.0) {
-      if (pickPx < 10.0) {
-        // 2x2 rotated-grid supersampling in the transition band.
+      if (pickPx < 10.0 || cellPx.x < 10.0) {
         near += sampleCloth(cellF + vec2(-0.125, -0.375) * footprint, detail);
         near += sampleCloth(cellF + vec2(0.375, -0.125) * footprint, detail);
         near += sampleCloth(cellF + vec2(0.125, 0.375) * footprint, detail);

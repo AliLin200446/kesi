@@ -6,7 +6,7 @@
  * index = row * warps + warp.
  */
 
-export const enum Technique {
+export enum Technique {
   Flat = 0,
   Outline = 1, // 勾
   Qiang = 2, // 戗
@@ -17,6 +17,9 @@ export const enum Technique {
 export const FLAG_TECHNIQUE_MASK = 0b0000_0011;
 export const FLAG_SLIT_LEFT = 0b0000_0100;
 export const FLAG_SLIT_RIGHT = 0b0000_1000;
+/** 搭梭: at this row the boundary on that side is closed by a shared warp. */
+export const FLAG_JOIN_LEFT = 0b0001_0000;
+export const FLAG_JOIN_RIGHT = 0b0010_0000;
 
 /** One shuttle pass in one row: a run of cells of one colour, [start, end). */
 export interface Segment {

@@ -64,3 +64,20 @@ export const PICKS_PER_ROW_DEFAULT = 2;
  * TODO: verify; chosen by eye.
  */
 export const WARP_COLOR_SRGB: [number, number, number] = [0.86, 0.82, 0.71];
+
+/**
+ * Visible width of an open slit, in warp pitches. A slit opens because the
+ * two warps either side are not bound together; how far it gapes depends on
+ * tension and length.
+ * TODO: verify; chosen by eye. Real slits range from hairline to clearly
+ * open on long vertical edges.
+ */
+export const SLIT_WIDTH_DEFAULT = 0.22;
+
+/**
+ * Joining (搭梭) defaults: rows between joins along a slit, and the slit
+ * length above which threshold mode joins.
+ * TODO: verify against weavers' practice; placeholders.
+ */
+export const JOIN_INTERVAL_DEFAULT = 6;
+export const MAX_SLIT_LENGTH_DEFAULT = 12;

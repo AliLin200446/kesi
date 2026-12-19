@@ -29,6 +29,10 @@ export interface SilkParams {
   twist: number; // degrees
   dyeJitter: number;
   warpColor: [number, number, number]; // sRGB
+  slitWidth: number; // warp pitches
+  backlight: number; // 0 front-lit .. 1 held against the light
+  backIntensity: number;
+  flipTheta: number; // radians: 0 face, PI back
 }
 
 /** Size of the far-field unit target (2 warps × 2 picks). */
@@ -129,6 +133,11 @@ export class Renderer {
     gl.uniform1f(u.uTwist, Math.tan((silk.twist * Math.PI) / 180));
     gl.uniform1f(u.uDyeJitter, silk.dyeJitter);
     gl.uniform3f(u.uWarpColor, ...(silk.warpColor.map(srgbToLinear) as [number, number, number]));
+    gl.uniform1f(u.uSlitWidth, silk.slitWidth);
+    gl.uniform1f(u.uBacklight, silk.backlight);
+    const bi = silk.backIntensity;
+    gl.uniform3f(u.uBackColor, bi, bi * 0.93, bi * 0.8);
+    gl.uniform1f(u.uFlipTheta, silk.flipTheta);
     gl.uniform1i(u.uMode, silk.mode === 'silk' ? 1 : 0);
     gl.uniform1f(u.uCellAspect, this.cellAspect);
     gl.uniform1f(u.uFarDecode, this.farDecode);

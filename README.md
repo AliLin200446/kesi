@@ -36,14 +36,14 @@ light) → colour grid → shuttle passes per row → slits.
 | ch | content |
 | --- | --- |
 | R | palette index |
-| G | flags: bits 0–1 technique (flat / outline / qiang / joined), bit 2 slit-left, bit 3 slit-right |
+| G | flags: bits 0–1 technique (flat / outline / qiang / joined), bit 2 slit-left, bit 3 slit-right, bit 4 join-left, bit 5 join-right |
 | B | **segment index within the row** (low 8 bits). See note below. |
 | A | woven (255) / not woven (0) |
 
 Deviation from the brief: the brief puts the weaving order / row number in
 B. The row is already the texel's y coordinate, and 300 rows don't fit in
-8 bits, so B carries the segment (shuttle pass) index instead. Phase 2 needs
-it to drive the per-pass dye jitter `hash(row, segment)`.
+8 bits, so B carries the segment (shuttle pass) index instead. It drives the
+per-pass dye jitter `hash(row, segment)`.
 
 ### Slit rule
 
@@ -53,6 +53,15 @@ boundary for at least `slitMinRun` consecutive rows. Horizontal boundaries
 never make slits. A stepped diagonal that shifts its turning warp every row
 or two doesn't make slits either. See `src/weave/plan.ts` and
 `plan.test.ts`, which checks this on small hand-drawn grids.
+
+### Join rule (搭梭)
+
+On a slit run of rows `[a, b)`, joins sit at rows `a + k·interval`
+(k ≥ 1, below `b`). A join row is no longer open: both cells get a join bit
+and the Joined technique, and the slit bit is cleared. So a long slit
+becomes a chain of short ones. Mode `all` joins every slit; mode
+`threshold` joins only slits longer than `maxSlitLength`. Tested in
+`join.test.ts`.
 
 ## Status
 
@@ -85,7 +94,7 @@ or two doesn't make slits either. See `src/weave/plan.ts` and
 - k-means runs on the main thread (about 50 ms at 480 × 186 × 12). That's
   fine now; move it to a worker if image input makes it slow.
 - Rebuilding re-runs k-means, so changing `slitMinRun` alone recomputes the
-  palette as well. It's cheap and deterministic, but wasteful.
+  palette as well. (Fixed in Phase 3: quantisation is cached.)
 
 ### Phase 2 — done
 Silk rendering, all from the state texture (`src/render/shaders/cloth.frag`):
@@ -133,6 +142,54 @@ Silk rendering, all from the state texture (`src/render/shaders/cloth.frag`):
 - The B channel holds the segment index mod 256. Rows with more than 256
   segments would repeat jitter values (current max is 25).
 
-### Next: Phase 3
-Slits (the weft U-turns around the boundary warp and a gap opens),
-joins (搭梭), backlight mode (light through the slits), and the flip side.
+### Phase 3 — done
+- **Segment ends.** The shader reads the left and right neighbours. Where
+  the colour changes, or at the selvedge or an unwoven neighbour, the weft
+  turns. Picks of one round trip meet in a **U-turn** (a semicircular tube
+  whose filaments follow the bend). At a left end the last pick of a row
+  U-turns up into the next row when that row's colour ends in the same
+  column. Otherwise a pick gets a rounded cap.
+- **Direction of travel.** Even picks go right, odd picks come back left.
+  The tangent and filament order follow the thread through each turn, so the
+  shifted-tangent sheen stays continuous round the U. As a side effect,
+  highlights alternate pick by pick, as on real cloth.
+- **Slits.** On a slit boundary the turn stops short and leaves an open gap
+  `slitWidth` wide (default 0.22 warp pitch). On a short boundary that is
+  not a slit, the wefts pack tight (0.04 gap). Warps stay at fixed spacing,
+  and at the turn corners the wrapped warp shows.
+- **Joins (搭梭).** On even picks of a join row, the left colour crosses the
+  boundary and wraps the right cell's warp with a cap. The right colour
+  starts after it. Odd picks turn normally with a tight gap.
+- **Backlight (逆光, "held against the light").** Front light dims to 15%
+  and a warm light shines from behind. Transmission: open slit 1.0,
+  selvedge or unwoven 1.0, tight boundary 0.22, between picks 0.05. Silk is
+  translucent (0.16 at its thin edges, falling off with thickness) and
+  tinted by the thread; warp transmits 0.18. Slits read as bright incised
+  lines ("对光如刻痕"). The far field mixes each slit in by its width, so
+  slits still glow when sub-pixel. The toggle fades over about 0.2 s.
+- **Flip (翻面).** The cloth turns about its vertical centre line (squash,
+  plus normals rotated by the turning angle, about 0.9 s). The back is the
+  mirror image with over/under swapped. Thread tails (线尾) appear only on
+  the back, where a colour patch starts (cell below differs) or ends (cell
+  above differs) at a segment's left end. Each is 3 short fraying strands,
+  drawn when filaments are resolvable.
+- k-means is cached per (grid, colours, seed), so technique changes
+  (slits, joins) rebuild in about 1 ms.
+- **Performance** (2048×1536): 0.9 ms close up, 2.0–2.6 ms at fit, 3.2 ms
+  worst case (transition band), front or back lit.
+
+### Known issues (Phase 3)
+- Tails are drawn only inside their own cell, so strands never cross into a
+  neighbouring cell.
+- A one-cell-wide segment squeezes its left and right turns into one cell
+  and they meet at the midpoint. That's acceptable at normal zoom but slightly
+  lumpy up close.
+- Turns at the right end into the next row (odd `picksPerRow`) are capped,
+  not U-turned.
+- Flat mode ignores backlight and flip turning; it stays a plain reference.
+- Transmission values and the 0.04 tight gap are chosen by eye.
+
+### Next: Phase 4
+戗 (comb-tooth colour blending in transition bands, long / short / comb
+modes via a 1D threshold matrix), 勾 (outline in the darkest thread), and
+any image as the 画稿 (drag & drop, k-means).

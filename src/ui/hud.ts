@@ -16,7 +16,7 @@ export function renderStats(b: BuildResult): void {
     `<span class="zh">色</span> colours <b>${s.paletteSize}</b>`,
     `<span class="zh">梭</span> shuttle passes <b>${stats.totalShuttlePasses.toLocaleString()}</b>`,
     `   per row  mean <b>${stats.meanShuttlesPerRow.toFixed(1)}</b>  max <b>${stats.maxShuttlesPerRow}</b>`,
-    `<span class="zh">缝</span> slits <b>${stats.slitLengths.length}</b>  longest <b>${longest}</b> rows`,
+    `<span class="zh">缝</span> slits <b>${stats.slitLengths.length}</b>  longest <b>${longest}</b> rows${b.joinCount ? `   <span class="zh">搭梭</span> joins <b>${b.joinCount}</b>` : ''}`,
     `   ≈ ${widthCm.toFixed(1)} × ${heightCm.toFixed(1)} cm at ${WARPS_PER_CM} warps/cm (TODO verify)`,
     `   build ${Object.entries(b.timings).map(([k, v]) => `${k} ${v.toFixed(0)}ms`).join(' · ')}`,
   ].join('\n');
