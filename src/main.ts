@@ -97,13 +97,13 @@ const fit = () => {
   return best;
 };
 
-function rebuild(refit: boolean): void {
+function rebuild(refit: boolean): boolean {
   try {
     build = buildWeave(source, loom);
   } catch (err) {
     // Keep the last good cloth on screen; say why this one failed.
     toast(`Weave failed: ${(err as Error).message}`);
-    return;
+    return false;
   }
   renderer.uploadState(build.state, packStateTexture(build.state));
   renderStats(build);
@@ -112,6 +112,7 @@ function rebuild(refit: boolean): void {
   dirty = true;
   // Exposed for inspection from the console / automated checks.
   (window as unknown as { kesi: unknown }).kesi = { build, cam, loom, view, silk, anim, toggles, rebuild, renderer, useImage, loadBlob, markDirty: () => (dirty = true) };
+  return true;
 }
 
 function resize(): void {
@@ -155,10 +156,14 @@ canvas.addEventListener('pointerleave', () => {
 
 // ---- Drawing input ----
 function useImage(img: RGBAImage, name: string): void {
+  const prev = source;
   source = img;
+  if (!rebuild(true)) {
+    source = prev; // keep drawing, name and cloth consistent
+    return;
+  }
   renderer.uploadSource(img);
   setSourceName(`${name}  ${img.width}×${img.height}`);
-  rebuild(true);
 }
 /** For scripted checks: load any Blob as the drawing. */
 async function loadBlob(blob: Blob, name = 'blob'): Promise<void> {
@@ -188,7 +193,7 @@ fTech.add(loom, 'joinInterval', 2, 24, 1).name('搭梭间隔 interval').onChange
 fTech.add(loom, 'maxSlitLength', 2, 80, 1).name('缝长上限 max slit').onChange(() => later(false));
 fTech.add(loom.qiang, 'mode', { 关: 'off', '长短戗 long': 'long', '长短戗 short': 'short' }).name('戗 qiang').onChange(() => later(false));
 fTech.add(loom.qiang, 'bandWidth', 1, 16, 1).name('戗带宽 band (warps)').onChange(() => later(false));
-fTech.add(loom.qiang, 'toothLength', 1, 20, 1).name('齿长 tooth (warps)').onChange(() => later(false));
+fTech.add(loom.qiang, 'toothLength', 1, 8, 1).name('齿长 tooth (warps)').onChange(() => later(false));
 fTech.add(loom.qiang, 'maxDeltaE', 2, 60, 1).name('戗色差上限 max ΔE').onChange(() => later(false));
 fTech.add(loom.outline, 'enabled').name('勾 outline').onChange(() => later(false));
 fTech.add(loom.outline, 'width', { '1': 1, '2': 2 }).name('勾宽 width').onChange(() => later(false));

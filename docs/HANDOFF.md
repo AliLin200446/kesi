@@ -55,3 +55,27 @@
 1. techniques.ts:58–59 — 删掉 TEMP 默认值，换桩时改成从 craft-constants 的 Codex 常量组装（检查项 5）。
 2. main.ts:183 / qiang.ts:135–146 — 木梳戗在每个齿组接缝处产生通高的缝；按 V5 重做之前不要在面板里提供 comb（检查项 4）。
 （换桩本身没有阻碍：签名和类型一致，副本里替换后 tsc / test / build 全部通过。强烈建议同一批处理的 should：保存并显示 fallback、在原始网格上勾线、修正「减少缝」的说法、加 build 接线测试。）
+
+### [2026-12-18T23:05:00-05:00] review-subagent — REVIEW (re-check)
+- Scope：只看 `git diff df654ca 8047d82 -- src README.md`。运行：`npx tsc --noEmit` 通过；`npx vitest run` 6 文件 60 测试通过（新增 build.test.ts 3 个）；`npx vite build --outDir <scratchpad>` 通过。临时测试 `zz_review_alias.test.ts`（连跑三次 buildWeave：勾关 → 勾开 → 勾关，确认勾的叠加没有写回缓存的 `q.indices`，第三次结果和第一次完全一致）已删除。
+- [blocker 1] TEMP 默认值 — 已修复。techniques.ts 的 `QIANG_DEFAULTS` / `OUTLINE_DEFAULTS` 改成用 craft-constants 的 5 个常量组装；桩已经换成 `qiang` / `outline` 的 re-export，本地重复的类型已删除。
+- [blocker 2] 木梳戗出现在面板 — 已修复。main.ts:189 的选项只剩 关 / long / short，README 写明 comb 已隐藏、v2 第 3 阶段重做。
+- [should] 勾在原始网格上算 — 已修复。build.ts:93 对 `q.indices` 调用 `applyOutline`，build.ts:96 用 `darkestIndex` 把掩码叠加到 `qi.color` 上。`qi.color` 是 qiang.ts 自己 `slice()` 出来的拷贝，mode 为 off 时也是，所以原地写入不会污染缓存（上面的临时测试验证过）。用 `darkestIndex` 而不是写死 0，也顺带满足了 v2「不假设 0 号最深」的前向要求（outline.ts:51 内部仍写 0，但这个输出已经不再使用）。build.test.ts 断言开戗以后勾的格数不变。
+- [should] fallback 被丢弃 — 已修复。BuildResult 新增 `qiangFallbackCells`，hud.ts:21 显示数量；build.test.ts 有对应测试。
+- [should / nit] rebuild 异常与错误归因 — 已修复。main.ts:101–106 加了 try/catch，失败时 toast 并保留上一张织面；image-input.ts 的 `onImage` 移到 try 外面，所以解码错误和织造错误分开报。
+- [should] 性能 — 已修复（按 band 上限 16）。main.ts:190。
+- [should] 「减少缝」的说法 — 已修复。build.ts:1–7 和 README 都改成「把长缝拆成短缝，最长缝变短，缝数通常上升」，与上一轮的实测一致。
+- [should] build 接线测试 — 已修复。新增 src/weave/build.test.ts，覆盖量化前 Lab → 戗齿与技法位、fallback、勾用最深色线并且不勾戗齿。
+- 新问题：
+  - [nit] main.ts:191 齿长上限 20，但 band 上限是 16。long 模式的周期是 2·tooth，所以 tooth ≥ 9 时永远全部退回平缂（short 模式 tooth ≥ 17 时同样）。现在 HUD 会显示 fallback，不再是静默失败，但滑块有一半范围没有用。建议：齿长上限设为 8，或者按 band 动态限制。
+  - [nit] hud.ts:21 的文案「(band too narrow)」不完整。qiang.ts:150 在同一对颜色的横向连续段短于一个周期时也会退回（`w - start < period`），这种情况和 band 宽度无关。建议改成「too narrow for one period」。
+  - [nit] main.ts:157–161 `useImage` 先换了 `source`、上传了画稿纹理、改了画稿名，然后才 rebuild。rebuild 失败时屏幕上保留的是旧织面，画稿名和 sourceMix 显示的却是新图，两者对不上。建议：rebuild 成功以后再提交 source 和名字，或者失败时回滚。
+  - [nit] main.ts:189 两个选项都叫「长短戗」（'长短戗 long' / '长短戗 short'），中文上区分不开。SPEC §6 本来就要把两者合并，可以接受，但要在第 3 阶段合并时收口。
+- 结论：上一轮的 2 个 blocker 和 6 条 should 都已修复，没有新的 blocker，可以作为 v2 实现的起点。
+
+### [2026-12-18T23:15:00-05:00] claude — DONE
+
+- 分支 `v2-integration`（不合 main）：Phase 4 两个分支 + v2 文档（SPEC 合并版、kesi-reference、REGION-SCHEDULING、CONTRACT 2.0.0、AGENTS 单 agent 模式）。
+- 处理第一轮 REVIEW：2 个 blocker、6 条 should 全部修复（8047d82），re-check 已确认。
+- 处理 re-check 的 nit：齿长上限改为 8；HUD 文案改成「too narrow for one period」；`useImage` 改为 rebuild 成功后才提交画稿和名字，失败时回滚。「两个选项都叫长短戗」留到第 3 阶段合并子类型时处理。
+- tsc、vitest（60 个测试）、vite build 都通过；浏览器里确认真实的戗和勾已生效（测试图 qiang 20758 格、勾 3651 格），面板里已经没有木梳戗。
