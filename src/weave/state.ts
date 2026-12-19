@@ -1,0 +1,68 @@
+/**
+ * Weave State: the discrete "truth" of the cloth. Everything the renderer
+ * shows must be derivable from this structure.
+ *
+ * Layout: row-major, row 0 is the BOTTOM of the cloth (the first weft woven),
+ * index = row * warps + warp.
+ */
+
+export const enum Technique {
+  Flat = 0,
+  Outline = 1, // 勾
+  Qiang = 2, // 戗
+  Joined = 3, // 搭梭 (slit closed by a shared warp)
+}
+
+/** Bit layout of `flags`. Also the G channel of the GPU state texture. */
+export const FLAG_TECHNIQUE_MASK = 0b0000_0011;
+export const FLAG_SLIT_LEFT = 0b0000_0100;
+export const FLAG_SLIT_RIGHT = 0b0000_1000;
+
+/** One shuttle pass in one row: a run of cells of one colour, [start, end). */
+export interface Segment {
+  start: number;
+  end: number;
+  color: number;
+}
+
+export interface WeaveState {
+  warps: number;
+  rows: number;
+  /** Physical cell height in units of warp pitch (1 / rowRatio). */
+  cellAspect: number;
+  /** Palette colours, sRGB 0..255, [r,g,b] per entry. */
+  palette: Uint8Array;
+  paletteSize: number;
+  color: Uint8Array;
+  flags: Uint8Array;
+  woven: Uint8Array;
+  /** Index of the cell's segment within its row (for per-pass jitter). */
+  segmentIndex: Uint16Array;
+  /** Shuttles per row: segments[row].length. */
+  segments: Segment[][];
+}
+
+export function createState(
+  warps: number,
+  rows: number,
+  cellAspect: number,
+  palette: Uint8Array,
+  color: Uint8Array,
+): WeaveState {
+  const n = warps * rows;
+  if (color.length !== n) throw new Error(`color length ${color.length} != ${n}`);
+  return {
+    warps,
+    rows,
+    cellAspect,
+    palette,
+    paletteSize: palette.length / 3,
+    color,
+    flags: new Uint8Array(n),
+    woven: new Uint8Array(n).fill(1),
+    segmentIndex: new Uint16Array(n),
+    segments: [],
+  };
+}
+
+export const idx = (s: { warps: number }, row: number, warp: number) => row * s.warps + warp;

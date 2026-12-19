@@ -1,0 +1,48 @@
+/**
+ * Craft facts used by the simulator. Every number that claims to describe
+ * real kesi lives here, with its source or a TODO. Nothing else in the code
+ * base should hard-code a craft fact.
+ */
+
+/**
+ * Design rows per warp, per unit of image aspect:
+ *   rows = warps × (imageHeight / imageWidth) × ROW_RATIO
+ * A value below 1 makes each cell taller than it is wide.
+ *
+ * Source: the project brief ("经细纬粗", 0.62).
+ * TODO: verify. Published descriptions of Song–Qing kesi usually give weft
+ * densities well above warp densities (weft packed tightly enough to hide
+ * the warp), which would point to a value ABOVE 1 if one design row is one
+ * pick, or near 1 if one design row is one shuttle round trip (two picks).
+ * Kept at the brief's value until checked against a cited source; it is a
+ * live GUI parameter ("纬粗比").
+ */
+export const ROW_RATIO_DEFAULT = 0.62;
+
+/** Range offered in the GUI for ROW_RATIO. */
+export const ROW_RATIO_RANGE: [number, number] = [0.3, 2.0];
+
+/** Default number of prepared weft colours (色线). From the brief. */
+export const PALETTE_SIZE_DEFAULT = 12;
+export const PALETTE_SIZE_RANGE: [number, number] = [4, 32];
+
+/** Grid limits. Performance budget from the brief, not a craft fact. */
+export const MAX_WARPS = 480;
+export const MAX_ROWS = 300;
+export const DEFAULT_WARPS = 480;
+
+/**
+ * Minimum number of consecutive rows in which the same warp gap is a colour
+ * boundary before the gap counts as a visible slit (缝).
+ * TODO: verify. Chosen so that a stepped diagonal (which shifts its turning
+ * warp every row or two) produces no slit, while a vertical edge does.
+ */
+export const SLIT_MIN_RUN_DEFAULT = 3;
+
+/**
+ * Warp density of fine kesi, warps per centimetre. Used only for
+ * physical-size and "real speed" read-outs.
+ * TODO: verify source. Commonly quoted ranges for fine pieces are on the
+ * order of 15–30 warps/cm.
+ */
+export const WARPS_PER_CM = 24;
