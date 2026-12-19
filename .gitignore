@@ -1,2 +1,5 @@
 node_modules
 dist
+
+# third-party reference material (screenshots, video frames): local only
+ref/
