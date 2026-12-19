@@ -81,3 +81,16 @@ export const SLIT_WIDTH_DEFAULT = 0.22;
  */
 export const JOIN_INTERVAL_DEFAULT = 6;
 export const MAX_SLIT_LENGTH_DEFAULT = 12;
+
+// ---- Phase 4: qiang / outline (codex) ----
+
+/** Transition-band width in warp pitches. TODO: verify; demo tuning, not a measured craft fact. */
+export const QIANG_BAND_WIDTH_DEFAULT = 12;
+/** Base horizontal tooth length in warp pitches. TODO: verify against woven samples. */
+export const QIANG_TOOTH_LENGTH_DEFAULT = 3;
+/** Strict CIE76 pair-distance ceiling. TODO: verify; perceptual demo heuristic. */
+export const QIANG_MAX_DELTA_E_DEFAULT = 30;
+/** Vertical outline width in warps. Source: Phase 4 brief allows one or two warps; TODO: verify practice. */
+export const OUTLINE_WIDTH_DEFAULT: 1 | 2 = 1;
+/** Inclusive CIE76 outline threshold. TODO: verify; separates strong edges in the demo. */
+export const OUTLINE_MIN_DELTA_E_DEFAULT = 30;
