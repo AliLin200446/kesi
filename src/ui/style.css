@@ -91,3 +91,45 @@ html, body {
   --font-family: var(--mono);
   --font-size: 11px;
 }
+
+#source {
+  position: fixed;
+  right: 22px;
+  bottom: 18px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+  pointer-events: none;
+}
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 60px;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink);
+  background: rgba(20, 18, 16, 0.92);
+  padding: 6px 12px;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+#toast.on { opacity: 1; }
+#drop {
+  position: fixed;
+  inset: 14px;
+  border: 1px solid var(--dim);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(3, 3, 3, 0.7);
+  opacity: 0;
+  transition: opacity 0.15s;
+  pointer-events: none;
+}
+#drop.on { opacity: 1; }
+#drop .zh { font-size: 22px; letter-spacing: 0.4em; }
+#drop .en { font-family: var(--mono); font-size: 11px; color: var(--dim); }

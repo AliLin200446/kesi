@@ -189,7 +189,35 @@ Silk rendering, all from the state texture (`src/render/shaders/cloth.frag`):
 - Flat mode ignores backlight and flip turning; it stays a plain reference.
 - Transmission values and the 0.04 tight gap are chosen by eye.
 
-### Next: Phase 4
-戗 (comb-tooth colour blending in transition bands, long / short / comb
-modes via a 1D threshold matrix), 勾 (outline in the darkest thread), and
-any image as the 画稿 (drag & drop, k-means).
+### Phase 4 — in progress (two branches)
+Split between two agents by file so they can work in parallel:
+
+- `phase4-qiang-outline` (Codex): the rules, `src/weave/qiang.ts` and
+  `src/weave/outline.ts` with their tests, plus a constants block at the
+  end of `craft-constants.ts`.
+- `phase4-integration` (this branch): everything around them.
+  - **Pipeline order:** quantise → 戗 → 勾 → shuttle passes → slits →
+    joins. Techniques change colours first, so passes and slits come from
+    the cloth as woven. Qiang teeth break up vertical boundaries, so they
+    should reduce slits.
+  - `build.ts` caches the pre-quantisation Lab per cell (qiang needs the
+    continuous blend ratio) and the palette in Lab.
+  - Technique bits are recorded per cell (outline beats qiang; joins beat
+    both). Palette counts are taken from the woven colours.
+  - `src/weave/techniques.ts` holds the agreed signatures as **identity
+    stubs** until the Codex branch is merged. Then they become re-exports
+    and the TEMP defaults move to `craft-constants.ts`.
+  - **Image input** (`src/interact/image-input.ts`): drag & drop anywhere
+    (with an overlay), or 画稿 → "open image…", or back to the test
+    pattern. Images are decoded in the browser, downscaled to at most 1600
+    px on the long side, and flattened onto white. Errors show as a toast.
+    A 3000×1200 image weaves in about 110 ms.
+  - Panel controls for qiang (mode, band, tooth, max ΔE) and outline (on,
+    width, min ΔE). The HUD shows qiang and outline cell counts and the
+    source name.
+- A good stress case for qiang: a horizontal gradient quantises into
+  vertical bands, and every band edge becomes a full-height slit.
+
+Still to do after merge: swap the stubs, check the invariants in the
+browser, measure slits with and without qiang, then 勾 / 戗 rendering
+review.

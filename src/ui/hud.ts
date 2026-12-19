@@ -17,9 +17,25 @@ export function renderStats(b: BuildResult): void {
     `<span class="zh">梭</span> shuttle passes <b>${stats.totalShuttlePasses.toLocaleString()}</b>`,
     `   per row  mean <b>${stats.meanShuttlesPerRow.toFixed(1)}</b>  max <b>${stats.maxShuttlesPerRow}</b>`,
     `<span class="zh">缝</span> slits <b>${stats.slitLengths.length}</b>  longest <b>${longest}</b> rows${b.joinCount ? `   <span class="zh">搭梭</span> joins <b>${b.joinCount}</b>` : ''}`,
+    b.qiangCells || b.outlineCells
+      ? `<span class="zh">戗</span> qiang cells <b>${b.qiangCells}</b>   <span class="zh">勾</span> outline cells <b>${b.outlineCells}</b>`
+      : '',
     `   ≈ ${widthCm.toFixed(1)} × ${heightCm.toFixed(1)} cm at ${WARPS_PER_CM} warps/cm (TODO verify)`,
     `   build ${Object.entries(b.timings).map(([k, v]) => `${k} ${v.toFixed(0)}ms`).join(' · ')}`,
-  ].join('\n');
+  ].filter(Boolean).join('\n');
+}
+
+export function setSourceName(name: string): void {
+  $('source').textContent = `画稿 ${name}`;
+}
+
+let toastTimer = 0;
+export function toast(msg: string): void {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.classList.remove('on'), 3500);
 }
 
 export function renderPalette(b: BuildResult): void {

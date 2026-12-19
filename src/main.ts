@@ -17,13 +17,18 @@ import {
   JOIN_INTERVAL_DEFAULT,
   MAX_SLIT_LENGTH_DEFAULT,
 } from './weave/craft-constants';
-import { renderHover, renderPalette, renderStats } from './ui/hud';
+import { renderHover, renderPalette, renderStats, setSourceName, toast } from './ui/hud';
+import { attachImageDrop, loadFile, pickImage } from './interact/image-input';
+import { OUTLINE_DEFAULTS, QIANG_DEFAULTS } from './weave/techniques';
+import type { RGBAImage } from './weave/resample';
 
 const canvas = document.getElementById('fabric') as HTMLCanvasElement;
 const renderer = new Renderer(canvas);
 
-const source = makeTestPattern();
+const testPattern = makeTestPattern();
+let source: RGBAImage = testPattern;
 renderer.uploadSource(source);
+setSourceName('test pattern (procedural)');
 
 const loom: LoomParams = {
   warps: DEFAULT_WARPS,
@@ -34,6 +39,8 @@ const loom: LoomParams = {
   joinMode: 'off',
   joinInterval: JOIN_INTERVAL_DEFAULT,
   maxSlitLength: MAX_SLIT_LENGTH_DEFAULT,
+  qiang: { ...QIANG_DEFAULTS },
+  outline: { ...OUTLINE_DEFAULTS },
 };
 const view: ViewOptions = { showGrid: false, showSlits: false, sourceMix: 0, hoverRow: -1 };
 
@@ -98,7 +105,7 @@ function rebuild(refit: boolean): void {
   if (refit) Object.assign(cam, fit());
   dirty = true;
   // Exposed for inspection from the console / automated checks.
-  (window as unknown as { kesi: unknown }).kesi = { build, cam, loom, view, silk, anim, toggles, rebuild, renderer, markDirty: () => (dirty = true) };
+  (window as unknown as { kesi: unknown }).kesi = { build, cam, loom, view, silk, anim, toggles, rebuild, renderer, useImage, loadBlob, markDirty: () => (dirty = true) };
 }
 
 function resize(): void {
@@ -140,6 +147,19 @@ canvas.addEventListener('pointerleave', () => {
   dirty = true;
 });
 
+// ---- Drawing input ----
+function useImage(img: RGBAImage, name: string): void {
+  source = img;
+  renderer.uploadSource(img);
+  setSourceName(`${name}  ${img.width}×${img.height}`);
+  rebuild(true);
+}
+/** For scripted checks: load any Blob as the drawing. */
+async function loadBlob(blob: Blob, name = 'blob'): Promise<void> {
+  await loadFile(blob, useImage, toast, name);
+}
+attachImageDrop(document.getElementById('drop')!, useImage, toast);
+
 // ---- Panel ----
 const gui = new GUI({ title: 'KESI 缂丝' });
 let timer = 0;
@@ -160,10 +180,20 @@ fTech.add(silk, 'slitWidth', 0, 0.6, 0.01).name('缝宽 slit width').onChange(()
 fTech.add(loom, 'joinMode', { 关: 'off', 全部: 'all', 超长: 'threshold' }).name('搭梭 join').onChange(() => later(false));
 fTech.add(loom, 'joinInterval', 2, 24, 1).name('搭梭间隔 interval').onChange(() => later(false));
 fTech.add(loom, 'maxSlitLength', 2, 80, 1).name('缝长上限 max slit').onChange(() => later(false));
+fTech.add(loom.qiang, 'mode', { 关: 'off', 长短戗: 'long', 短戗: 'short', 木梳戗: 'comb' }).name('戗 qiang').onChange(() => later(false));
+fTech.add(loom.qiang, 'bandWidth', 1, 40, 1).name('戗带宽 band (warps)').onChange(() => later(false));
+fTech.add(loom.qiang, 'toothLength', 1, 20, 1).name('齿长 tooth (warps)').onChange(() => later(false));
+fTech.add(loom.qiang, 'maxDeltaE', 2, 60, 1).name('戗色差上限 max ΔE').onChange(() => later(false));
+fTech.add(loom.outline, 'enabled').name('勾 outline').onChange(() => later(false));
+fTech.add(loom.outline, 'width', { '1': 1, '2': 2 }).name('勾宽 width').onChange(() => later(false));
+fTech.add(loom.outline, 'minDeltaE', 5, 80, 1).name('勾阈值 min ΔE').onChange(() => later(false));
 const fView = gui.addFolder('View 视图');
 fView.add(view, 'showGrid').name('网格 grid').onChange(() => (dirty = true));
 fView.add(view, 'showSlits').name('标缝 mark slits').onChange(() => (dirty = true));
 fView.add(view, 'sourceMix', 0, 1, 0.01).name('画稿 drawing').onChange(() => (dirty = true));
+const fDraft = gui.addFolder('Drawing 画稿');
+fDraft.add({ open: () => pickImage(useImage, toast) }, 'open').name('打开图片 open image…');
+fDraft.add({ test: () => useImage(testPattern, 'test pattern (procedural)') }, 'test').name('测试图 test pattern');
 fView.add({ flip: () => { toggles.flipped = !toggles.flipped; dirty = true; } }, 'flip').name('翻面 flip');
 fView.add({ reset: () => { setCam(fit()); dirty = true; } }, 'reset').name('复位 fit view');
 

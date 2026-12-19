@@ -1,4 +1,9 @@
-/** Pipeline: 画稿 -> grid -> palette -> Weave State with shuttle passes and slits. */
+/**
+ * Pipeline: 画稿 -> grid -> palette -> 戗 -> 勾 -> shuttle passes -> slits -> joins.
+ * Techniques change colours first, so passes and slits are derived from
+ * the cloth as actually woven (qiang teeth break up vertical boundaries,
+ * which is why they reduce slits).
+ */
 import { MAX_ROWS, MAX_WARPS } from './craft-constants';
 import {
   applyJoinFlags,
@@ -14,6 +19,15 @@ import {
 import { kmeansLab } from './quantize';
 import { gridSize, resampleToLab, type RGBAImage } from './resample';
 import { createState, type WeaveState } from './state';
+import {
+  applyOutline,
+  applyQiang,
+  applyTechniqueFlags,
+  countOnes,
+  paletteToLab,
+  type OutlineOptions,
+  type QiangOptions,
+} from './techniques';
 
 export interface LoomParams {
   warps: number;
@@ -24,6 +38,8 @@ export interface LoomParams {
   joinMode: JoinMode;
   joinInterval: number;
   maxSlitLength: number;
+  qiang: QiangOptions;
+  outline: OutlineOptions;
 }
 
 export interface BuildResult {
@@ -32,6 +48,8 @@ export interface BuildResult {
   slit: Uint8Array;
   join: Uint8Array;
   joinCount: number;
+  qiangCells: number;
+  outlineCells: number;
   stats: PlanStats;
   paletteCounts: Uint32Array;
   timings: Record<string, number>;
@@ -39,7 +57,14 @@ export interface BuildResult {
 
 // Quantisation depends only on the image and the loom; technique changes
 // (slits, joins) reuse it instead of re-running k-means.
-let qCache: { key: string; img: RGBAImage; warps: number; rows: number; q: ReturnType<typeof kmeansLab> } | null = null;
+let qCache: {
+  key: string;
+  img: RGBAImage;
+  /** Pre-quantisation Lab per cell: qiang needs the continuous blend ratio. */
+  lab: Float32Array;
+  paletteLab: Float32Array;
+  q: ReturnType<typeof kmeansLab>;
+} | null = null;
 
 export function buildWeave(img: RGBAImage, p: LoomParams): BuildResult {
   const t0 = performance.now();
@@ -51,12 +76,17 @@ export function buildWeave(img: RGBAImage, p: LoomParams): BuildResult {
     const lab = resampleToLab(img, warps, rows);
     const t1 = performance.now();
     resampleMs = t1 - t0;
-    qCache = { key, img, warps, rows, q: kmeansLab(lab, p.paletteSize, p.seed) };
+    const q = kmeansLab(lab, p.paletteSize, p.seed);
+    qCache = { key, img, lab, paletteLab: paletteToLab(q.palette), q };
     kmeansMs = performance.now() - t1;
   }
   const q = qCache.q;
   const t2 = performance.now();
-  const state = createState(warps, rows, 1 / p.rowRatio, q.palette, q.indices.slice());
+  const cellAspect = 1 / p.rowRatio;
+  const qi = applyQiang(q.indices, qCache.lab, qCache.paletteLab, warps, rows, cellAspect, p.qiang);
+  const ol = applyOutline(qi.color, qCache.paletteLab, warps, rows, p.outline);
+  const state = createState(warps, rows, cellAspect, q.palette, ol.color);
+  applyTechniqueFlags(state, qi.qiang, ol.outline);
   const seg = computeSegments(state.color, warps, rows);
   state.segments = seg.segments;
   state.segmentIndex = seg.segmentIndex;
@@ -74,8 +104,10 @@ export function buildWeave(img: RGBAImage, p: LoomParams): BuildResult {
     slit,
     join,
     joinCount: countMask(join),
+    qiangCells: countOnes(qi.qiang),
+    outlineCells: countOnes(ol.outline),
     stats: planStats(state, slit),
-    paletteCounts: q.counts,
+    paletteCounts: colourCounts(state.color, state.paletteSize),
     timings: { resample: resampleMs, kmeans: kmeansMs, plan: t3 - t2 },
   };
 }
@@ -91,4 +123,11 @@ export function packStateTexture(s: WeaveState, out?: Uint8Array): Uint8Array {
     tex[i * 4 + 3] = s.woven[i] ? 255 : 0;
   }
   return tex;
+}
+
+/** Cells per palette entry in the woven cloth (after techniques). */
+function colourCounts(color: Uint8Array, n: number): Uint32Array {
+  const c = new Uint32Array(n);
+  for (let i = 0; i < color.length; i++) c[color[i]]++;
+  return c;
 }
