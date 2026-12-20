@@ -7,7 +7,7 @@ import GUI from 'lil-gui';
 import type { Assignments, BoundaryTechnique, Drawing, Regions, RegionTechnique } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
 import { attachOrbitControls, fitOrbit, orbitPick, type Orbit, type Surface } from './interact/orbit';
-import { buildSchedule, type ScheduleResult } from './weave/schedule';
+import { buildSchedule, writeStepStates, type ScheduleResult } from './weave/schedule';
 import { renderSchedule, renderStepCaption } from './ui/schedule-hud';
 import { attachImageDrop, pickImage } from './interact/image-input';
 import { Renderer, type SilkParams, type ViewOptions } from './render/renderer';
@@ -40,7 +40,6 @@ import {
 import { createDrawing, demoCloud, drawingFromImage, floodFill, paintDisc, strokeCells } from './weave/drawing';
 import { computeRegions } from './weave/regions';
 import { guanDefaultColors } from './weave/guan';
-import { CELL_BEATEN, CELL_LAID, CELL_UNWOVEN } from './weave/state';
 import { gridSize, type RGBAImage } from './weave/resample';
 import { darkestIndex, paletteToLab } from './weave/techniques';
 
@@ -545,25 +544,12 @@ function uploadWithProgress(): void {
 function applyProgress(full = false): void {
   if (!build || !packed) return;
   const s = build.state;
-  const sch = weaving.k === null ? null : ensureSchedule();
+  // Only the weave stage shows progress: elsewhere the cloth is finished and
+  // no schedule is built (drawing edits would otherwise re-schedule).
+  const sch = stage === 'weave' && weaving.k !== null ? ensureSchedule() : null;
   const k = sch && weaving.k !== null && weaving.k < sch.stepCount ? Math.floor(weaving.k) : -1;
   if (!full && k === shownK) return;
-  if (k < 0) {
-    if (shownK !== -1 || full) for (let i = 0; i < s.warps * s.rows; i++) packed[i * 4 + 3] = s.cellState[i];
-  } else if (full || shownK < 0) {
-    for (let i = 0; i < s.warps * s.rows; i++) {
-      const o = sch!.order[i];
-      packed[i * 4 + 3] = o < k ? CELL_BEATEN : o === k ? CELL_LAID : CELL_UNWOVEN;
-    }
-  } else {
-    // Steps between the old and new k change state; so do the two endpoints.
-    const lo = Math.min(shownK, k), hi = Math.max(shownK, k);
-    for (let st = lo; st <= hi; st++)
-      for (let c = sch!.cellStart[st]; c < sch!.cellStart[st + 1]; c++) {
-        const i = sch!.cells[c];
-        packed[i * 4 + 3] = st < k ? CELL_BEATEN : st === k ? CELL_LAID : CELL_UNWOVEN;
-      }
-  }
+  writeStepStates(packed, sch ?? { order: new Uint32Array(0), cellStart: new Uint32Array(0), cells: new Uint32Array(0) }, k, s.cellState, full || shownK < 0 ? -1 : shownK);
   shownK = k;
   renderer.uploadState(s, packed);
   dirty = true;
@@ -636,7 +622,7 @@ weaveBtns.forEach((b) => {
     if (t === 'flipped') {
       toggles.flipped = !toggles.flipped;
       // Turn over: orbit half a turn round the vertical axis.
-      flipYaw = (flipYaw ?? orbit.yaw) + (toggles.flipped ? Math.PI : -Math.PI);
+      flipYaw = (flipYaw ?? orbit.yaw) + Math.PI;
     }
     if (t === 'slits') view.showSlits = !view.showSlits;
     if (t === 'rotate') anim.autoRotate = !anim.autoRotate;
@@ -658,8 +644,10 @@ function setStage(s: Stage): void {
     toggles.flipped = false;
     flipYaw = null;
     weaving.playing = false;
+    applyProgress(true); // finished cloth outside the weave stage
   } else {
     ensureSchedule();
+    applyProgress(true); // the schedule may have changed while away
     Object.assign(orbit, fitOrbitNow());
     updateWeaveUi(true);
   }
@@ -891,6 +879,12 @@ fThread.add(silk, 'relief', 0.1, 2, 0.01).name('起伏 relief').onChange(redraw)
 fThread.add(silk, 'weftFill', 0.7, 1, 0.01).name('纬满 weft fill').onChange(redraw);
 fThread.add(silk, 'twist', 0, 30, 0.5).name('捻角 twist °').onChange(redraw);
 fThread.add(silk, 'dyeJitter', 0, 0.4, 0.005).name('染色不匀 dye jitter').onChange(redraw);
+// Diagnostic for P0-01 (VIDEO-ANALYSIS): a contrasting warp shows the over/under crossings.
+const warpHex = { warp: '#' + silk.warpColor.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('') };
+fThread.addColor(warpHex, 'warp').name('经线色 warp colour').onChange((v: string) => {
+  silk.warpColor = [1, 3, 5].map((k) => parseInt(v.slice(k, k + 2), 16) / 255) as [number, number, number];
+  redraw();
+});
 for (const f of [fEdge, fTech, fCanvas, fView, fSched, fLight, fThread]) f.close();
 
 // ---- Boot ----
@@ -931,6 +925,14 @@ function frame(now: number): void {
     orbit.yaw = Math.abs(d) <= step ? flipYaw : orbit.yaw + Math.sign(d) * step;
     if (orbit.yaw === flipYaw) flipYaw = null;
     dirty = true;
+  }
+  if (flipYaw === null && stage === 'weave') {
+    // 翻面 shows which side faces the viewer, also after orbiting by hand.
+    const back = Math.cos(orbit.yaw) < 0;
+    if (back !== toggles.flipped) {
+      toggles.flipped = back;
+      syncWeave();
+    }
   }
   if (weaving.playing && stage === 'weave' && schedule) {
     weaving.k = (weaving.k ?? 0) + weaving.stepsPerSec * dt;

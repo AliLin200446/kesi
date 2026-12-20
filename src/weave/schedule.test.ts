@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { computeSegments } from './plan';
 import { computeRuns } from './runs';
-import { buildSchedule, cellStateAt, capEvents, HOW_FALLBACK, WHY_WAIT_BELOW, type ScheduleOptions } from './schedule';
+import { buildSchedule, cellStateAt, capEvents, countEvents, HOW_FALLBACK, WHY_WAIT_BELOW, writeStepStates, type ScheduleOptions } from './schedule';
 import { buildFromDrawing, emptyAssignments } from './assemble';
-import { demoCloud } from './drawing';
+import { createDrawing, demoCloud } from './drawing';
 
 /** Rows given top first (as drawn); returns row-0-at-bottom cells. */
 function grid(...top: string[]) {
@@ -176,6 +176,41 @@ describe('hard rules on a real drawing', () => {
     for (const e of res.events) per.set(e.step, (per.get(e.step) ?? 0) + 1);
     expect(Math.max(...per.values())).toBeLessThanOrEqual(8);
     for (let i = 1; i < res.events.length; i++) expect(res.events[i].step >= res.events[i - 1].step).toBe(true);
+    expect(countEvents(res.events, 'run-start')).toBe(res.runs.count);
+    expect(countEvents(res.events, 'run-end')).toBe(res.runs.count);
+  });
+
+  it('S2 holds on every step that did not need the fallback (pockets of the default width)', () => {
+    const r2 = buildSchedule(inp, { riseMax: 30, pocketMinW: 3, pocketMaxD: 2 });
+    const h = new Int32Array(s.warps);
+    for (let k = 0; k < r2.stepCount; k++) {
+      for (let c = r2.cellStart[k]; c < r2.cellStart[k + 1]; c++) h[r2.cells[c] % s.warps]++;
+      if (r2.how[k] === HOW_FALLBACK) continue;
+      // Every flat stretch lower than both walls and narrower than 3 is at most 2 deep.
+      for (let a = 1; a < s.warps - 1; a++) {
+        if (h[a - 1] <= h[a]) continue;
+        let b = a;
+        while (b < s.warps && h[b] === h[a]) b++;
+        if (b >= s.warps || h[b] <= h[a] || b - a >= 3) continue;
+        expect(Math.min(h[a - 1], h[b]) - h[a]).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+
+  it('incremental cell-state updates equal a full rewrite at every step', () => {
+    const n = s.warps * s.rows;
+    const finished = new Uint8Array(n).fill(2);
+    const inc = new Uint8Array(n * 4), full = new Uint8Array(n * 4);
+    writeStepStates(inc, res, 0, finished);
+    let prev = 0;
+    for (const k of [1, 5, 4, 40, 39, 200, res.stepCount - 1, 3]) {
+      writeStepStates(inc, res, k, finished, prev);
+      writeStepStates(full, res, k, finished);
+      expect(inc).toEqual(full);
+      prev = k;
+    }
+    writeStepStates(inc, res, -1, finished);
+    expect(inc.filter((_, i) => i % 4 === 3).every((v) => v === 2)).toBe(true);
   });
 
   it('deps point only to the row below and overlap', () => {
@@ -206,6 +241,22 @@ describe('helpers', () => {
 });
 
 describe('performance', () => {
+  it('480×300 noise in 12 colours (worst case: thousands of tiny groups)', () => {
+    const d = createDrawing(480, 300);
+    let x = 12345;
+    for (let i = 0; i < d.cells.length; i++) {
+      x = (x * 1103515245 + 12345) >>> 0;
+      d.cells[i] = (x >>> 16) % 12;
+    }
+    const b = buildFromDrawing(d, emptyAssignments(), { slitMinRun: 1 });
+    const s = b.state;
+    const inp = { warps: s.warps, rows: s.rows, color: s.color, segments: s.segments, join: b.join, techKind: b.techKind, slit: b.slit, regionId: b.regions.regionId };
+    const res = buildSchedule(inp);
+    const rows = buildSchedule(inp, { mode: 'rows' });
+    console.log(`noise 480x300: ${res.stepCount} steps, regions ${res.ms.toFixed(0)} ms, rows ${rows.ms.toFixed(0)} ms`);
+    expect(res.ms).toBeLessThan(800);
+  });
+
   it('480×300 demo with 戗 everywhere schedules quickly', () => {
     const d = demoCloud(480, 300);
     const a = emptyAssignments();
@@ -215,6 +266,6 @@ describe('performance', () => {
     const s = b.state;
     const res = buildSchedule({ warps: s.warps, rows: s.rows, color: s.color, segments: s.segments, join: b.join, techKind: b.techKind, slit: b.slit, regionId: reg.regionId });
     console.log(`schedule 480x300: ${res.stepCount} steps, ${res.ms.toFixed(1)} ms`);
-    expect(res.ms).toBeLessThan(1500);
+    expect(res.ms).toBeLessThan(100);
   });
 });

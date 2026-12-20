@@ -100,45 +100,6 @@ export interface ScheduleResult extends Schedule {
   ms: number;
 }
 
-/** Binary min-heap of group ids keyed by row·warps + first warp. */
-class GroupHeap {
-  private a: number[] = [];
-  constructor(private key: Float64Array) {}
-  get size(): number {
-    return this.a.length;
-  }
-  push(g: number): void {
-    const a = this.a, k = this.key;
-    a.push(g);
-    let i = a.length - 1;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (k[a[p]] <= k[a[i]]) break;
-      [a[p], a[i]] = [a[i], a[p]];
-      i = p;
-    }
-  }
-  pop(): number {
-    const a = this.a, k = this.key;
-    const top = a[0];
-    const last = a.pop()!;
-    if (a.length) {
-      a[0] = last;
-      let i = 0;
-      for (;;) {
-        const l = 2 * i + 1, r = l + 1;
-        let m = i;
-        if (l < a.length && k[a[l]] < k[a[m]]) m = l;
-        if (r < a.length && k[a[r]] < k[a[m]]) m = r;
-        if (m === i) break;
-        [a[m], a[i]] = [a[i], a[m]];
-        i = m;
-      }
-    }
-    return top;
-  }
-}
-
 export function buildSchedule(inp: ScheduleInput, opt: Partial<ScheduleOptions> = {}): ScheduleResult {
   const t0 = performance.now();
   const o = { ...SCHEDULE_DEFAULTS, ...opt };
@@ -185,11 +146,28 @@ export function buildSchedule(inp: ScheduleInput, opt: Partial<ScheduleOptions> 
   const h = new Int32Array(W);
   const need = new Int32Array(G);
   for (let g = 0; g < G; g++) need[g] = gRow[g] === 0 ? 0 : gB[g] - gA[g];
-  const key = new Float64Array(G);
-  for (let g = 0; g < G; g++) key[g] = gRow[g] * W + gA[g];
-  const heap = new GroupHeap(key);
-  const done = new Uint8Array(G);
-  if (R > 0) for (let g = rowGroupStart[0]; g < rowGroupStart[1]; g++) heap.push(g);
+  // Ready groups per row, sorted by first warp; minRow is the lowest row
+  // that may hold one.
+  const readyByRow: number[][] = Array.from({ length: R }, () => []);
+  let minRow = 0;
+  const addReady = (g: number) => {
+    const list = readyByRow[gRow[g]];
+    let lo = 0, hi = list.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (gA[list[m]] < gA[g]) lo = m + 1;
+      else hi = m;
+    }
+    list.splice(lo, 0, g);
+    // removeReady may have skipped past this row while it was empty.
+    if (gRow[g] < minRow) minRow = gRow[g];
+  };
+  const removeReady = (g: number) => {
+    const list = readyByRow[gRow[g]];
+    list.splice(list.indexOf(g), 1);
+    while (minRow < R && readyByRow[minRow].length === 0) minRow++;
+  };
+  if (R > 0) for (let g = rowGroupStart[0]; g < rowGroupStart[1]; g++) readyByRow[0].push(g);
 
   const s1 = (g: number) => {
     const hn = gRow[g] + 1, a = gA[g], b = gB[g];
@@ -225,11 +203,11 @@ export function buildSchedule(inp: ScheduleInput, opt: Partial<ScheduleOptions> 
   const events: WeaveEvent[] = [];
 
   const weave = (g: number) => {
-    done[g] = 1;
     stepOf[g] = steps.length;
     steps.push(g);
     const r = gRow[g];
     for (let w = gA[g]; w < gB[g]; w++) h[w] = r + 1;
+    // (removed from the ready lists by the caller, before new ones are added)
     if (r + 1 >= R) return;
     // Groups above that overlap [a, b) lose that much of their wait.
     const lo = rowGroupStart[r + 1], hi = rowGroupStart[r + 2];
@@ -237,25 +215,14 @@ export function buildSchedule(inp: ScheduleInput, opt: Partial<ScheduleOptions> 
       if (gB[u] <= gA[g]) continue;
       if (gA[u] >= gB[g]) break;
       need[u] -= Math.min(gB[u], gB[g]) - Math.max(gA[u], gA[g]);
-      if (need[u] === 0) heap.push(u);
+      if (need[u] === 0) addReady(u);
     }
   };
 
-  // Pop ready groups in (row, warp) order until one passes `ok`; the rest go back.
+  // First ready group in (row, warp) order that passes `ok`.
   const firstWhere = (ok: (g: number) => boolean): number => {
-    const back: number[] = [];
-    let found = -1;
-    while (heap.size) {
-      const g = heap.pop();
-      if (done[g]) continue;
-      if (ok(g)) {
-        found = g;
-        break;
-      }
-      back.push(g);
-    }
-    for (const g of back) heap.push(g);
-    return found;
+    for (let r = minRow; r < R; r++) for (const g of readyByRow[r]) if (ok(g)) return g;
+    return -1;
   };
 
   let curRun = -1;
@@ -304,12 +271,14 @@ export function buildSchedule(inp: ScheduleInput, opt: Partial<ScheduleOptions> 
     }
     if (g < 0) throw new Error('schedule: no ready group (should be impossible)');
     if (w === WHY_WAIT_BELOW) {
-      const r = gRow[g];
-      events.push({ step: steps.length, row: r, kind: 'wait-below', warp: gA[g], regionId: blk >= 0 ? blk : undefined });
+      // Where the waiting happens: the blocked group of the current run.
+      const ng = groupOf[runs.next[gFirst[steps[steps.length - 1]]]];
+      events.push({ step: steps.length, row: gRow[ng], kind: 'wait-below', warp: gA[ng], regionId: blk >= 0 ? blk : undefined, data: { wovenRow: gRow[g], wovenWarp: gA[g] } });
     }
     why.push(w);
     how.push(hw);
     blocked.push(blk);
+    removeReady(g);
     weave(g);
     curRun = runs.runOf[gFirst[g]];
   }
@@ -427,7 +396,12 @@ const KIND_ORDER: WeaveEvent['kind'][] = [
   'wait-below', 'run-start', 'run-end', 'join', 'slit-long', 'turn-slit', 'qiang', 'outline', 'guan-step', 'jie',
 ];
 
-/** Sort by step, warp, kind; keep at most 8 per step, merging the overflow by kind (CONTRACT §7). */
+/**
+ * Sort by step, warp, kind; keep at most 8 per step (CONTRACT §7). The
+ * overflow is merged by kind: one entry per kind with `data.count`, so a
+ * count per kind is never lost. The first n events stay as they are, with n
+ * the largest that leaves room for one entry per overflowing kind.
+ */
 export function capEvents(ev: WeaveEvent[]): WeaveEvent[] {
   ev.sort((a, b) => a.step - b.step || a.warp - b.warp || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
   const out: WeaveEvent[] = [];
@@ -437,22 +411,56 @@ export function capEvents(ev: WeaveEvent[]): WeaveEvent[] {
     const group = ev.slice(i, j);
     if (group.length <= 8) out.push(...group);
     else {
-      const kept = group.slice(0, 7);
-      const extra = new Map<string, WeaveEvent & { data: Record<string, number | string> }>();
-      for (const e of group.slice(7)) {
-        const m = extra.get(e.kind);
+      let n = 8;
+      const kindsAfter = (k: number) => new Set(group.slice(k).map((e) => e.kind)).size;
+      while (n > 0 && n + kindsAfter(n) > 8) n--;
+      out.push(...group.slice(0, n));
+      const merged = new Map<string, WeaveEvent & { data: Record<string, number | string> }>();
+      for (const e of group.slice(n)) {
+        const m = merged.get(e.kind);
         if (m) m.data.count = (m.data.count as number) + 1;
-        else extra.set(e.kind, { ...e, data: { ...(e.data ?? {}), count: 1 } });
+        else merged.set(e.kind, { ...e, data: { ...(e.data ?? {}), count: 1 } });
       }
-      // Still at most 8: fold every overflow kind into one entry when needed.
-      const merged = [...extra.values()];
-      if (merged.length === 1) kept.push(merged[0]);
-      else kept.push({ ...merged[0], data: { count: merged.reduce((n, e) => n + (e.data.count as number), 0), kinds: merged.map((e) => e.kind).join(',') } });
-      out.push(...kept);
+      out.push(...merged.values());
     }
     i = j;
   }
   return out;
+}
+
+/** Count events of a kind, including merged ones (data.count). */
+export function countEvents(ev: WeaveEvent[], kind: WeaveEvent['kind']): number {
+  let n = 0;
+  for (const e of ev) if (e.kind === kind) n += typeof e.data?.count === 'number' ? (e.data.count as number) : 1;
+  return n;
+}
+
+/**
+ * Write the cell states for step k into an RGBA state buffer's A channel
+ * (CONTRACT §5.1): steps below k beaten, step k laid, later steps unwoven;
+ * k < 0 restores `finished`. With `fromK` (the step the buffer shows now,
+ * ≥ 0) only the cells of the steps in between are rewritten.
+ */
+export function writeStepStates(
+  packed: Uint8Array,
+  sch: Pick<ScheduleResult, 'order' | 'cellStart' | 'cells'>,
+  k: number,
+  finished: Uint8Array,
+  fromK = -1,
+): void {
+  const n = finished.length;
+  if (k < 0) {
+    for (let i = 0; i < n; i++) packed[i * 4 + 3] = finished[i];
+    return;
+  }
+  const state = (st: number) => (st < k ? 2 : st === k ? 1 : 0);
+  if (fromK < 0) {
+    for (let i = 0; i < n; i++) packed[i * 4 + 3] = state(sch.order[i]);
+    return;
+  }
+  const lo = Math.min(fromK, k), hi = Math.max(fromK, k);
+  for (let st = lo; st <= hi; st++)
+    for (let c = sch.cellStart[st]; c < sch.cellStart[st + 1]; c++) packed[sch.cells[c] * 4 + 3] = state(st);
 }
 
 /** Cell state while weaving: steps below k beaten, step k laid, the rest unwoven (REGION-SCHEDULING §7). */

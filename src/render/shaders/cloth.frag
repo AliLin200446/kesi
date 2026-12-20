@@ -324,6 +324,7 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
   float ey = abs(y) / max(showY, 1e-4);
   float lens = sqrt(max(1.0 - ey * ey, 0.0));
   // Beaten, the neighbouring weft also wraps the warp's sides: narrower.
+  // 0.55 (width) and 0.35 (end shading) are visual choices, TODO: verify.
   bool warpOver = inWeft && under && abs(ds) < WARP_R * mix(0.55, 1.0, loose) * lens && ey < 1.0;
 
   if (warpOver) {
@@ -632,6 +633,12 @@ void main() {
       }
     }
     col = mix(far, near, t);
+    // Bare warp (unwoven) is a fine periodic grating: below ~10 px per warp
+    // the 4 samples alias into moiré, so keep its filtered average longer.
+    if (insideCloth(cellF) && texelFetch(uState, ivec2(cellF), 0).a == 0u) {
+      float tb = smoothstep(4.0, 10.0, cellPx.x);
+      if (tb < 1.0) col = mix(farCloth(cellF, footprint, true), col, tb);
+    }
   }
 
   if (insideCloth(cellF)) {

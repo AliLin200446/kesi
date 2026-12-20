@@ -187,3 +187,69 @@ Should
 
 Nits fixed: 掼 step clamped to ≥ 0.5·cellAspect and exposed in expert (C2); 凤尾戗 hash keyed by the two colours, not boundary id; armed 掼 level resets on selection change; progress label refreshed after rebuild; README / shader / build.ts wording; §9 factors moved to craft-constants.ts; mushu help reads MUSHU_PITCH_DEFAULT.
 Nits left: `uploadDraftCells` ignores progress (draw stage only; progress lives in weave); `guan.from` remap (UI only uses 'all', documented in §8.1); compare mode does not exist yet — the dithering copy is a weave-panel note; a label on 戗 areas comes with the compare mode (Phase 5 outputs). Phase 2's deferred nits (cross-boundary slit threshold → solved by owner; outline hidden while painting; eyedropper reads drawing colour) remain as they were — the last two are intended draw-stage behaviour.
+
+### [2026-12-19T20:15:00-05:00] review-subagent — REVIEW (Phase 4)
+- Scope：`v2-integration` 上 `git diff 364606c 4d02624`（Phase 4：3D 织面、P0-01、分区推进、契约 2.2.0）。只读代码、AGENTS.md、SPEC（§5.3、§6.7、§8、§11.2）、REGION-SCHEDULING 全文、CONTRACT 2.2.0、VIDEO-ANALYSIS P0-01、`src/contracts/index.ts` 和测试。运行：`npx tsc --noEmit` 通过；`npx vitest run` 11 文件 118 测试通过；`npm run build` 通过。另在仓库里放了一个临时 vitest 文件测下面的数字，跑完已删除（`git status` 干净）。没有启动浏览器，所以 60 fps 和画面都没有亲眼核对。
+
+1. **越界** — 通过。
+   - 改动都在声明的模块里（weave/schedule、runs，render，interact，ui，main，docs，contracts），没有新依赖。
+   - [nit] Phase 4 没有 DONE 条目（AGENTS.md 要求写明分支、文件、测试、哪些没做）。Phase 2、3 的 review 都提过这一点。
+   - [nit] `src/render/shaders/fullscreen.vert` 已经没有地方引用，是死文件。
+2. **契约一致性** — 基本通过。
+   - 通过：`Schedule` 字段与 `src/contracts/index.ts` 一致；版本号两处都是 2.2.0；梭子段配对（runs.ts:53–70）按 §4.3「重叠宽度降序 → 上段靠左 → 下段靠左」贪心一对一；`groupSegs` 用全局段 id；`deps` 只指向 r−1 行且有重叠；§5.3 的 R32UI 没建，CHANGELOG ④ 写了理由；cellState 由 order 和 k 推出（main.ts:545–580），finished 时还原 `s.cellState`。
+   - 手工核对：schedule.test.ts:43–104 的四个例子和 REGION-SCHEDULING §6 的表逐格一致（包括例 1 逐行、例 3 有 / 无窄沟两张表、例 4）。「同色优先会改变例 1」的说法是真的：左 W 到 3 行后，S1 挡住续织，同色的右 W 第 0 行 ready 且满足软规则，所以先织右 W（test:111–118）。REGION-SCHEDULING 顶部的说明属实；默认值是否开同色优先，待 Ali 确认。
+   - [should] 事件超过 8 条时的合并不符合 §7，而且会丢掉 run-start。schedule.ts:447–450 把不同种类的溢出事件折成一条，`kind` 取第一种，`data.kinds` 列出其余种类。§7 写的是「超出的同类事件合并成一条」。实测：480×300 示范云，所有边界设长短戗时有 31 个梭子段，但 `run-start` 只有 29 条（`run-end` 31 条）。H4 把整行绑成一步，一步里的段很多，于是溢出。Phase 5 / 6 的线头和标注如果读事件，会少两只梭。schedule.test.ts:174 的标题写了「every run starts and ends once」，但并没有检查。建议：run-start / run-end 不参与合并（或者按种类各合并一条，允许超过 8 条，并在 §7 写明），再补上这条断言。
+   - [nit] CONTRACT.md:14 的 2.2.0 行排在 2.1.0 行（:15）前面，表格不是按时间排的。
+   - [nit] CONTRACT §6 写「`mode: 'rows'` 时 order 和 v1 的逐行顺序完全一致」。实际上 order 的值是步号，不是行号：先后顺序一样，数值不一样。测试（schedule.test.ts:169–172）只查了单调。建议在 §6 写明「顺序一致，值是步号」。
+   - [nit] `wait-below` 事件的 row / warp 是**替代**那一步的位置（schedule.ts:306–308），不是被挡住那一段的位置。§7 说的是「上方这一段要等」。标注层如果把文字画在 row / warp 上，会画在别的色区上。
+3. **边界情况** — 有问题。
+   - 怎么查的：读代码，加临时脚本（480×300 示范云：无技法 / 全边界长短戗；480×300、12 色随机噪声；480×300、1 经宽竖条；40×40 随机 1–2 经宽色柱，逐步检查窄沟深度）。
+   - 通过：H1 靠 `need` 计数（schedule.ts:186–241），r−1 行的组铺满整行，每组只织一次，所以 `need` 恰好减到 0，每组只入堆一次；`firstWhere` 用懒删除（`done` 跳过），续织分支选中的组留在堆里也不会被织第二次。1 行（`r+1 >= R` 提前返回，不读 `rowGroupStart[r+2]`）和 1 列（gaps = 0，不会出现 k > 0 的段）都安全。「不会卡死」的论证在 riseMax ≥ 1、pocketMaxD ≥ 1 时成立（专家面板的下限正好是 1），所有实测里兜底一次都没触发。
+   - [should] 复杂画面上分区调度很慢，而且在主线程上。随机噪声 480×300（132 250 步）：regions 模式 1395 ms，riseMax 1 时 1126 ms，rows 模式 148 ms。原因是 `firstWhere` 把不满足条件的 ready 组全部弹出再压回（schedule.ts:245–259）；同色优先找不到同色组时，要扫两遍整个 ready 集合。图片起稿的 12 色照片会接近这种情况。进入织造阶段、每次 rebuild、每次改专家参数，界面都会卡一下。性能测试（schedule.test.ts:209–219）用的是「所有边界都加戗」的示范云，H4 把它压成 758 步，测不到压力，门槛 1500 ms 也太松。建议：按颜色分桶的 ready 堆（同色优先直接查本色的桶），或者把软规则不通过的组挂到邻接经线上，织口变化时再放回去；性能测试改用噪声图，门槛定在几百毫秒。
+   - [should] 离开织造阶段以后，每次改画稿都会重算调度。`weaving.k` 在 setStage 离开 weave 时不清空（main.ts:650–660）。之后画布或技法阶段每次 commitDrawing → rebuild → uploadWithProgress → applyProgress，main.ts:548 在 `weaving.k !== null` 时调用 `ensureSchedule()`，绕过了 main.ts:180 的 `stage === 'weave'` 判断。失败场景：在织造阶段暂停到一半，回到画布，每一笔都跑一次 buildSchedule（噪声级画面每笔 1.4 s）。建议：applyProgress 只在 weave 阶段用 schedule，或者离开 weave 时把 `weaving.k` 设为 null。
+   - [should] 在别的阶段改调度参数，回到织造阶段时纹理是旧的。reSched（main.ts:871）不在 weave 阶段时只清掉 schedule；setStage 进入 weave（main.ts:662）调用了 ensureSchedule 和 updateWeaveUi，但没有 `applyProgress(true)`，`shownK` 还是旧值。失败场景：暂停在 k = 500，切到画布，打开专家面板改 riseMax 或同色优先，再回织造：A 通道仍是旧顺序在 500 步时的状态，标注和进度条却来自新顺序。继续播放后，增量更新（main.ts:566–573）只重写 [500, k] 这些步，新顺序里早于 500、旧顺序里晚于 500 的格子会一直显示为未织，画面上出现悬空的已织块（看起来违反 H1）。建议：进入 weave 时 `applyProgress(true)`，或者 reSched 时把 `shownK = -2`。
+   - [should] H4 的耦合会传递，只要大范围用了戗，分区推进就退化成逐行。schedule.ts:159–164 只要缝两侧有一格是戗格就耦合；A|B 一条戗带、B|C 另一条戗带，同一行的 A、B、C 就成了一步。实测示范云 888 段：无技法时 888 步，所有边界加长短戗以后只剩 304 步（300 行），其中 298 步是「续织」，也就是整幅一行一行往上。这是 CHANGELOG ② 定义的直接结果，不是 bug，但它让 SPEC §5.3「观众能看到某个色区先长高」在戗多的画面上看不到。另外，戗格碰到勾线格、或者碰到另一条边界，也会耦合，这超出了「同一条戗带」。建议：把这个实测写进 REGION-SCHEDULING §8.3，请 Ali 决定是否改成只耦合同一条边界的齿（用 owner）。
+   - [nit] S2 只认平底的沟。pocketOk（schedule.ts:202–215）从边上往外走，遇到更低的经线就判「还在下降，不是沟底」，直接放行。所以宽 2、两根经线高度不同的窄沟（例如高度 6 | 0 1 | 正在织的组）不受 POCKET_MAX_D 约束，只受 S1（6 行）约束。这是读代码发现的；40×40 随机色柱的实测里，最深的窄沟是 4，没有触发。另外，已经超深的沟旁边，任何上升都被 S2 拒绝，哪怕这次上升不会让沟变深。
+   - [nit] deps 的构建（schedule.ts:353–358）每一段都从下一行第 0 段开始扫，复杂度是 O(段数²/行)。噪声图上这一部分在 148 ms 以内，可以用双指针。
+   - 通过（3D 拾取）：orbitPick 用的反柱面和 cloth.vert 的 surf 一致；正反两面都能拾取，从眼睛往外取第一个交点；orbit.test.ts 从 4 个角度、含背面验证了往返。[nit] 弯曲 = 1 时，掠射角下光线会先经过 |x| > R 的区间（f 返回 null），那一段里的变号会被跳过（orbit.ts:118–122），布边可能拾不到。
+4. **禁止伪造** — 基本通过，P0-01 还缺验收证据。
+   - 通过：P0-01 的奇偶与文件头一致。wn = floor(cellF.x) 是经线下标，`under` 在 (w + p + flip) 为偶数时成立（cloth.frag:318–319），也就是 (w + p) 为奇数时纬线在上，和 :4–5 的注释一致；`und` 的相位（:233）在同一处取高位，几何和遮挡一致。背面 flip = 1，上下对调。warpOver 分支真的把经线画在纬线前面（:329–338），不只是改高度；已引纬的格子整段露出经线，压实以后只露一个透镜形，远景单元（pass 1 也调用 silk()）同样包含这个效果，所以远近一致。cellState 来自 schedule.order，不是屏幕效果。
+   - 通过：局部坐标系。T = ∂p/∂warp，B = ∂p/∂y，N = T × B；背面用 `gl_FrontFacing` 翻转 N，左手系正好等价于旧的「背面镜像」；索引顺序在 +z 看是逆时针，和默认 frontFace 一致。远景的 uFarL / uFarV 按 `back.z` 的符号翻 z，和像素着色器里背面的 (V·T, V·B, V·Ns) 一致。旧 uniform（uScale、uCenter、uFlipTheta、flipTheta）在 src 里已经没有引用。2D 阶段的正交矩阵 clip = 2·scale/vw·(x − cx)，与 camera.ts:38 的 screenToCloth 互逆，所以画布和技法阶段的拾取不变。深度测试：WebGL2 默认有深度缓冲，远景 pass 前关闭，主 pass 开启。
+   - [should] P0-01 的验收证据还没有。VIDEO-ANALYSIS P0-01 的验收是「在诊断片中可直接追踪同一根经线交替越过 / 潜入纬线」，建议做低密度彩色经线的 2×2 / 4×4 诊断片。仓库里没有诊断片（经线只有一种颜色 `uWarpColor`），也没有截图记录。压实以后只露 0.18 × 半个 pick 高、0.55 × WARP_R 宽的透镜，适配视图下全靠远景平均。建议：给 Ali 一张近景截图（已引纬和已压实各一张，正反面各一张），或者在专家面板加一个「经线染色」的诊断开关。
+   - [nit] 远景单元只用布面中心的 L、V（renderer.ts:224–228）。弯曲 0.22 时，布边法线偏约 20°，近景按像素算、远景按中心算，过渡带的明暗可能对不上。这是近似，不是伪造，但写进 SPEC §8.1 比较好。
+   - [nit] 光源跟着相机走（renderer.ts:213–220），环绕时光不动。SPEC §8.2「也可以在 3D 里拖动光源」还没做（不在 Phase 4 验收里）。手动转到正面以后，「翻面」按钮仍是按下状态（main.ts:637–639）。
+5. **常量出处** — 通过。
+   - 三个容差常数在 craft-constants.ts:102–106，标了 TODO: verify；`UNDER_SHOW_BEATEN` 标了 TODO: verify。
+   - [nit] P0-01 里另外几个视觉系数（透镜宽 0.55、ao 0.55 / 0.85 / 0.35、cloth.frag:327–335）、波纹幅度 0.01·W（cloth.vert:35）没有注明是视觉选择。界面上只显示步数、行号、百分比，没有未核实的工艺数字。
+   - [nit] 标注文字（schedule-hud.ts:46）写「换到最低处的 X」，但同色优先选中的时候，X 是同色里最低的，不是全局最低。后面虽然跟了「同色优先」的英文后缀，中文主句仍然说错了。等下方的标注（:54）用的是原画稿色区的颜色，不是技法改色以后的颜色。
+6. **测试与构建** — 通过（另有问题）。
+   - 通过：三项命令都通过；§6 的四个例子是手算的期望值（来自设计文档），不是照抄代码输出；H1、单步单行、H3 / H4 同步、每格只属于一步、确定性、deps 都在真实画稿上测了。
+   - [should] 测试缺口：S2 只有例 3 一个小图，真实画稿上没有检查 S2；事件测试的标题声称每个梭子段 start / end 各一次，但没断言（正是上面丢 run-start 的地方）；性能测试测不到压力（见 3）；main.ts 的增量重打包（shownK）、模式切换、rebuild 都没有测试，上面两个 should 正好出在这里。可以把 applyProgress 的重打包抽成纯函数，测「从 a 跳到 b」和「从头算到 b」结果一致。
+   - 未核实：README.md:230 的帧时间（M3 Pro，4K 缓冲，适配视图 9.5 ms）。本次没有启动浏览器，1080p 60 fps 这一条验收要靠 Ali 实机看过。
+
+**Blockers to fix before merge**：无。
+
+**Strongly recommended in the same pass (should)**：
+1. schedule.ts:447–450 — 事件合并跨种类，丢 run-start，不符合 §7「同类合并」。
+2. schedule.ts:245–259 — 噪声级画面上分区调度要 1.4 s，在主线程；性能测试测不到。
+3. main.ts:548 / 650–660 — 离开织造阶段以后，每次改画稿都重算调度。
+4. main.ts:662 / 871 — 在别处改调度参数，回到织造阶段时纹理是旧的，增量更新会留下悬空的已织块。
+5. schedule.ts:159–164 — H4 耦合会传递，大范围用戗时分区推进退化成逐行；请 Ali 决定。
+6. P0-01 缺诊断片或近景截图作为验收证据。
+7. 测试缺口：S2、run-start / run-end 计数、重打包逻辑。
+
+## DONE (Phase 4, after REVIEW) — Claude, 2026-12-19
+
+Should
+1. Event overflow is merged per kind (`capEvents`): the first n events stay, one merged entry per overflowing kind with `data.count`. `countEvents` sums them; the test now asserts run-start and run-end counts equal `runs.count`.
+2. Scheduler speed: the heap with pop-and-re-push is replaced by per-row ready lists scanned in place. 480×300 12-colour noise (132 250 steps): ~340 ms regions, ~150 ms rows (was ~1.4 s). Test added with that grid (limit 800 ms); the demo test limit is now 100 ms.
+3. Outside the weave stage no schedule is built (applyProgress shows the finished cloth there).
+4. Entering the weave stage rewrites every cell state from the current schedule (`applyProgress(true)`), so changed tolerances never leave a stale texture.
+5. H4 coupling turning region order into row order with 戗 everywhere: kept as the contract defines it. **Ali to decide** whether coupling should be limited to one boundary's teeth (REGION-SCHEDULING §8.3 already lists H4 as unverified).
+6. P0-01 evidence: expert → 丝线 → 经线色 sets a contrasting warp. Shot `2-p0-01-crossings-diagnostic.jpg` (indigo warp, laid round trip + beaten rows): on laid picks the warp passes in front at alternate warps and the pattern shifts by one warp from pick to pick; beaten picks show the short lens.
+7. Tests added: S2 on a real drawing, run-start/run-end counts, incremental cell-state writes equal a full rewrite (`writeStepStates`, used by main).
+
+Nits fixed: CHANGELOG order; `fullscreen.vert` removed; CONTRACT §6 notes that `order` holds step numbers (also in rows mode) and where wait-below points (the blocked segment; `data.wovenRow/wovenWarp` the step woven instead); caption says "同色的" when same-colour picked the step; 翻面 follows the side actually facing after orbiting; P0-01 constants marked as visual choices.
+Also: bare warp above the fell no longer shows moiré (unwoven cells keep the filtered average until ~10 px per warp).
+Frame time, measured in the in-app browser with `readPixels` after each render (GPU work included), Apple M3 Pro, 3840×2160 drawing buffer: fitted 9.5 ms, zoom ×5 3.3 ms, ×25 3.1 ms, grazing 3.6 ms, backlit 3.6 ms. The rAF rate in the emulated 1920×1080 viewport was not usable (the pane throttles); 60 fps on Ali's display still to be seen.
+Nits left: S2 only sees flat-bottomed pockets; `deps` is quadratic in segments per row (fine at these sizes); picking can miss the edge at bend 1 and grazing angles; far-field shading uses the cloth-centre light/view; light follows the camera (intended: 翻面 keeps the cloth lit from the viewer's side); no POM (SPEC note).

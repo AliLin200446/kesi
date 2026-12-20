@@ -42,8 +42,10 @@ function reason(sch: ScheduleResult, k: number, reg: Regions, pal: Uint8Array): 
   switch (sch.why[k]) {
     case WHY_START:
       return `<span class="zh">从最低、最左的一段开织。</span><span class="en">Start at the lowest, leftmost segment.</span>`;
-    case WHY_RUN_END:
-      return `<span class="zh">${chip(pal, prev)} 这一块织完，剪线留头；换到最低处的 ${chip(pal, c)}。</span><span class="en">That block is done (cut, tails left); next, the lowest ready block.</span>${how}`;
+    case WHY_RUN_END: {
+      const same = sch.how[k] === HOW_SAME_COLOUR;
+      return `<span class="zh">${chip(pal, prev)} 这一块织完，剪线留头；换到${same ? '同色的' : '最低处的'} ${chip(pal, c)}。</span><span class="en">That block is done (cut, tails left); next, ${same ? 'the lowest ready block of the same colour' : 'the lowest ready block'}.</span>${same ? '' : how}`;
+    }
     case WHY_RISE:
       return `<span class="zh">${chip(pal, prev)} 已比邻区高出上限，再高会把旁边的经线拉歪；先织 ${chip(pal, c)}。</span><span class="en">It stands as high above its neighbour as allowed; higher would pull the warps aside. Weave elsewhere first.</span>${how}`;
     case WHY_POCKET:
