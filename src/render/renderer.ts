@@ -10,6 +10,7 @@ import type { RGBAImage } from '../weave/resample';
 import type { Camera } from '../interact/camera';
 import { orbitFrame, type Orbit, type Surface } from '../interact/orbit';
 import { srgbToLinear } from '../weave/color';
+import { loomBasis, type LoomDims } from '../loom/placement';
 
 export interface ViewOptions {
   showGrid: boolean;
@@ -48,6 +49,20 @@ export interface View3D {
   /** Tails appear once the weaving step reaches theirs (Infinity: all). */
   stepK?: number;
   showTails?: boolean;
+  /** On the loom (Phase 7b): placement, world light, and the scene drawn around the cloth. */
+  loom?: LoomView;
+}
+
+export interface LoomView {
+  dims: LoomDims;
+  m: number; // 0 on the loom .. 1 off (then the plain off-loom path is used)
+  light: [number, number, number]; // world, towards the light
+  lightColor: [number, number, number];
+  ambient: number;
+  /** Drawn after the clear, before the cloth. */
+  background?: () => void;
+  /** Drawn after the cloth. */
+  after?: () => void;
 }
 
 /** Ribbon segments per tail: keep in step with SEG in tails.vert. */
@@ -295,7 +310,41 @@ export class Renderer {
     const Lc: [number, number, number] = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
     const W = this.grid[0], H = this.grid[1] * this.cellAspect;
     let viewProj: Float32Array, Lw: number[], farV: number[], eye: number[];
-    if (v3) {
+    const loom = v3?.loom && v3.loom.m < 1 ? v3.loom : undefined;
+    gl.uniform1i(u.uLoomOn, loom ? 1 : 0);
+    gl.uniform1i(u.uHideUnbeaten, loom && loom.m < 0.5 ? 1 : 0);
+    if (v3 && loom) {
+      // On the loom: the light is fixed in the room; shade in the cloth's frame.
+      const fr = orbitFrame(v3.orbit, width / height);
+      viewProj = fr.viewProj;
+      eye = fr.eye;
+      // As the cloth comes off, the room light hands over to the off-loom
+      // light (viewer-relative), so nothing jumps when the loom path ends.
+      const k = loom.m * loom.m;
+      const Lo = [0, 1, 2].map((i) => fr.right[i] * Lc[0] + fr.up[i] * Lc[1] + fr.back[i] * Lc[2]);
+      const Lm = [0, 1, 2].map((i) => loom.light[i] + (Lo[i] - loom.light[i]) * k);
+      const ln = Math.hypot(Lm[0], Lm[1], Lm[2]) || 1;
+      Lw = Lm.map((x) => x / ln);
+      const B = loomBasis(loom.dims, loom.m);
+      gl.uniform3f(u.uBX, ...B.X);
+      gl.uniform3f(u.uBY, ...B.Y);
+      gl.uniform3f(u.uBZ, ...B.Z);
+      gl.uniform3f(u.uBO, ...B.O);
+      gl.uniform1f(u.uWrapLen, loom.dims.wrapLen * (1 - loom.m));
+      gl.uniform1f(u.uBeamR, loom.dims.clothBeamR);
+      const loc = (v: number[]) => [B.X, B.Y, B.Z].map((a) => a[0] * v[0] + a[1] * v[1] + a[2] * v[2]);
+      const lv = loc(fr.back);
+      const side = lv[2] >= 0 ? 1 : -1;
+      farV = [lv[0], lv[1], Math.max(0.05, lv[2] * side)];
+      const ll = loc(Lw);
+      gl.uniform3f(u.uFarL, ll[0], ll[1], ll[2] * side);
+      const li = silk.lightIntensity, offC = [li, li * 0.97, li * 0.92];
+      gl.uniform3f(u.uLightColor, ...(loom.lightColor.map((c, i) => c + (offC[i] - c) * k) as [number, number, number]));
+      gl.uniform1f(u.uAmbient, loom.ambient + (silk.ambient - loom.ambient) * k);
+      gl.uniform1f(u.uBend, 0);
+      gl.uniform1f(u.uWave, 0);
+      gl.uniform1i(u.uOrtho, 0);
+    } else if (v3) {
       const fr = orbitFrame(v3.orbit, width / height);
       viewProj = fr.viewProj;
       Lw = [0, 1, 2].map((i) => fr.right[i] * Lc[0] + fr.up[i] * Lc[1] + fr.back[i] * Lc[2]);
@@ -363,6 +412,11 @@ export class Renderer {
     gl.clearColor(clear[0], clear[1], clear[2], 1);
     gl.clearDepth(1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (v3?.loom?.background) {
+      v3.loom.background();
+      gl.useProgram(this.prog);
+      gl.bindVertexArray(this.vao);
+    }
     gl.enable(gl.DEPTH_TEST);
     texOf.uFarA = this.farA;
     texOf.uFarB = this.farB;
@@ -376,12 +430,17 @@ export class Renderer {
     gl.uniform1f(u.uSourceMix, view.sourceMix);
     gl.uniform1i(u.uHoverRow, view.hoverRow);
     gl.uniform1i(u.uFillIdx, view.fillPreview ?? -1);
-    const tails = !!v3 && v3.showTails !== false && this.tailCount > 0;
+    const tails = !!v3 && !loom && v3.showTails !== false && this.tailCount > 0;
     gl.uniform1f(u.uTailWidth, TAIL_WIDTH);
     gl.uniform1f(u.uTailsDrawn, tails ? 1 : 0);
     gl.uniform1f(u.uFuzzOn, !!v3 && v3.showTails !== false ? 1 : 0);
     gl.uniform1f(u.uPxScale, v3 ? height / (2 * Math.tan(v3.orbit.fov / 2)) : 1);
+    // Both faces: on the loom the back can show past the cloth beam.
     gl.drawElements(gl.TRIANGLES, MESH_N * MESH_N * 6, gl.UNSIGNED_SHORT, 0);
+    if (v3?.loom?.after) {
+      gl.bindVertexArray(null);
+      v3.loom.after();
+    }
 
     // Tail ribbons behind the cloth: depth-tested against it, blended.
     if (tails && v3) {

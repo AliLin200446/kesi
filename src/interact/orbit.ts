@@ -164,6 +164,8 @@ export function attachOrbitControls(
   getFit: () => Orbit,
   active: () => boolean,
   onChange: () => void,
+  /** World point under a device pixel, replacing the cloth pick (the loom scene). */
+  pickPoint?: (px: number, py: number) => V3 | null,
 ): void {
   const dpr = () => window.devicePixelRatio || 1;
   const pointers = new Map<number, { x: number; y: number }>();
@@ -174,10 +176,11 @@ export function attachOrbitControls(
     const fitD = getFit().dist;
     const nd = Math.min(fitD * 3, Math.max(minDist, o.dist * k));
     const kk = nd / o.dist;
-    const hit = orbitPick(o, surface(), px, py, canvas.width, canvas.height);
-    if (hit) {
-      const s = surface();
-      const [hx, hy, hz] = clothSurface(s, hit[0] / s.width, hit[1] / s.height);
+    const custom = pickPoint?.(px, py);
+    const hit = custom === undefined ? orbitPick(o, surface(), px, py, canvas.width, canvas.height) : null;
+    const pt = custom ?? (hit ? clothSurface(surface(), hit[0] / surface().width, hit[1] / surface().height) : null);
+    if (pt) {
+      const [hx, hy, hz] = pt;
       // Keep the point under the pointer fixed: move the target towards it.
       o.tx = hx + (o.tx - hx) * kk;
       o.ty = hy + (o.ty - hy) * kk;

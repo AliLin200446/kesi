@@ -13,6 +13,11 @@ uniform float uCellAspect;
 uniform float uBend;        // 0 flat .. 1 half a cylinder
 uniform float uWave;        // 0 .. 1
 uniform int uPass;          // 1 = far-field unit: a full-screen triangle
+// On the loom (Phase 7b, placement.ts): loom-local basis and origin in world,
+// the wrapped length round the cloth beam and its radius. uLoomOn = 0: off.
+uniform int uLoomOn;
+uniform vec3 uBX, uBY, uBZ, uBO;
+uniform float uWrapLen, uBeamR;
 
 out vec2 vCell;             // (warp, row) coordinates
 out vec3 vPos;              // world
@@ -22,7 +27,20 @@ out vec3 vN;
 
 const float PI = 3.14159265;
 
+// clothLocal() in placement.ts: the first rows curve round the cloth beam.
+vec3 onLoom(vec2 uv) {
+  float W = uGrid.x;
+  float s = uv.y * uGrid.y * uCellAspect;
+  vec3 l = vec3((uv.x - 0.5) * W, s, 0.0);
+  if (s < uWrapLen) {
+    float phi = (uWrapLen - s) / uBeamR;
+    l = vec3(l.x, uWrapLen - uBeamR * sin(phi), -uBeamR * (1.0 - cos(phi)));
+  }
+  return uBO + l.x * uBX + l.y * uBY + l.z * uBZ;
+}
+
 vec3 surf(vec2 uv) {
+  if (uLoomOn == 1) return onLoom(uv);
   float W = uGrid.x;
   float H = uGrid.y * uCellAspect;
   vec3 p = vec3((uv.x - 0.5) * W, (uv.y - 0.5) * H, 0.0);

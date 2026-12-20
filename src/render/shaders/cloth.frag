@@ -71,6 +71,7 @@ uniform float uShowGrid;
 uniform float uShowSlits;
 uniform float uSourceMix;
 uniform int uHoverRow;
+uniform int uHideUnbeaten;    // on the loom: only beaten weft is cloth; laid weft is drawn as a thread, bare warp as warps
 uniform int uFillIdx;          // draw stage: fill preview colour (hilite 0.25), -1 none
 
 in vec2 vCell;
@@ -615,6 +616,7 @@ void main() {
   }
 
   vec2 cellF = vCell;
+  if (uHideUnbeaten == 1 && insideCloth(cellF) && texelFetch(uState, ivec2(cellF), 0).a != 2u) discard;
   // Pixel footprint in cells, per axis (the cloth may be seen at an angle).
   vec2 dx = dFdx(cellF), dy = dFdy(cellF);
   vec2 footprint = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), vec2(1e-4));

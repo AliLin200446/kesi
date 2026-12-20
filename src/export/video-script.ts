@@ -40,3 +40,20 @@ export function videoShot(t: number, fit: Orbit): Shot {
     backlight: b * (1 - c),
   };
 }
+
+/**
+ * The video on the loom (Phase 7b), 24 s: the whole cloth woven in 0–19 s
+ * (fast playback: shuttles slide), a beat on the finished cloth, then in
+ * 20–23.5 s it comes off the loom (view blend m 0 → 1). The camera drifts a
+ * little round the loom while weaving. Timings are visual choices.
+ */
+export function loomVideoShot(t: number): { progress: number | null; m: number; yaw: number } {
+  const ease = (x: number) => {
+    const c = Math.min(1, Math.max(0, x));
+    return c * c * (3 - 2 * c);
+  };
+  const progress = t < 19 ? t / 19 : null;
+  const m = ease((t - 20) / 3.5);
+  const yaw = -0.3 + 0.6 * ease(t / 20);
+  return { progress, m, yaw };
+}

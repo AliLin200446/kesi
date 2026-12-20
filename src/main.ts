@@ -6,13 +6,19 @@
 import GUI from 'lil-gui';
 import type { Assignments, BoundaryTechnique, Drawing, Regions, RegionTechnique } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
-import { attachOrbitControls, clothSurface, fitOrbit, orbitFrame, orbitPick, type Orbit, type Surface } from './interact/orbit';
+import { attachOrbitControls, clothSurface, fitOrbit, orbitFrame, orbitPick, orbitRay, type Orbit, type Surface } from './interact/orbit';
 import { AnnotationLayer, pickAnnotations } from './ui/annotations';
-import { canExportVideo, dataCardBlob, download, exportImage, exportVideo, type ExportHost, type ExportSize, type ImageView } from './export/exporter';
+import { canExportVideo, dataCardBlob, download, exportImage, exportVideo, stillOrbit, type ExportHost, type ExportScene, type ExportSize, type ImageView } from './export/exporter';
 import { buildSchedule, writeStepStates, type ScheduleResult } from './weave/schedule';
 import { renderSchedule, renderStepCaption } from './ui/schedule-hud';
 import { attachImageDrop, pickImage } from './interact/image-input';
-import { Renderer, type SilkParams, type ViewOptions } from './render/renderer';
+import { Renderer, type LoomView, type SilkParams, type ViewOptions } from './render/renderer';
+import { LoomRenderer, type LoomSceneFrame } from './render/loom-renderer';
+import { loadLoom, proceduralLoom, type LoomSource } from './loom/geometry';
+import { clothWorld, loomBasis, loomDims, type LoomDims, type V3 } from './loom/placement';
+import { buildLoomTimeline, fellRows, loomFrameAt, type LoomFrame, type LoomTimeline } from './loom/timeline';
+import { composeLoomScene } from './loom/scene';
+import { loomVideoShot } from './export/video-script';
 import { BRUSH_DEFAULT, DrawPanel, TOOLS, type DrawUI } from './ui/draw-panel';
 import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
 import { CARDS, TechniqueGrid, type CardDef } from './ui/technique-grid';
@@ -117,12 +123,171 @@ const cam: Camera = { cx: 0, cy: 0, scale: 1 };
 const orbit: Orbit = { yaw: 0, pitch: 0, dist: 100, tx: 0, ty: 0, tz: 0, fov: 0.5 };
 const shape = { bend: 0, wave: 0 }; // the cloth is stretched flat on the loom
 const surface = (): Surface => ({ width: drawing.warps, height: drawing.rows * drawing.cellAspect, bend: shape.bend, wave: shape.wave });
-const fitOrbitNow = (): Orbit => {
+const fitOrbitNow = (): Orbit => (loomUi.view === 'loom' ? loomOrbit() : offFit());
+let flipYaw: number | null = null; // target yaw while turning over
+
+// ---- The loom (Phase 7b): 织机上 on the loom / 下机 off the loom ----
+const loomRenderer = new LoomRenderer(renderer.gl);
+/** view: the chosen view; m: blend shown now (0 on the loom .. 1 off); follow: 跟随梭子. */
+const loomUi = { view: 'loom' as 'loom' | 'off', m: 0, follow: false };
+let loomD: LoomDims | null = null;
+let loomTl: LoomTimeline | null = null;
+let loomTlFor: ScheduleResult | null = null;
+let loomFocus: V3 | null = null;
+let loomMinFell = 0; // lowest fell (rows) across the warps
+/**
+ * The loom dims for this frame: woven cloth rolls onto the cloth beam only
+ * once it is well below the fell, so at the start of weaving the cloth is
+ * flat and the warps meet it where it lies.
+ */
+function loomNow(): LoomDims | null {
+  const d = ensureLoom();
+  if (!d) return null;
+  const wrap = Math.max(0, Math.min(d.wrapLen, loomMinFell * d.cellAspect - 0.12 * d.W));
+  return wrap === d.wrapLen ? d : { ...d, wrapLen: wrap };
+}
+let loomMove: { from: Orbit; to: Orbit; m0: number; m1: number; t: number } | null = null;
+let flipAfterMove = false;
+let exportLoomSps: number | null = null; // fixed playback rate while a loom video renders
+/** Warm, low evening light from the left (the reference's 夕照); behind the loom when backlit. Visual choice. */
+const LOOM_LIGHT_SIDE: V3 = [-0.8, 0.42, 0.42];
+const LOOM_LIGHT_BACK: V3 = [0.15, 0.38, -0.91];
+const LOOM_LIGHT_COLOR: V3 = [1.35, 0.98, 0.62];
+const LOOM_AMBIENT = 0.09;
+/** Furthest the camera turns round the loom (radians); the back is seen off the loom. */
+const LOOM_YAW_MAX = 1.2;
+
+/**
+ * The loom model: procedural by default. A modelled loom (binary glTF) can
+ * replace it: `kesi.loadLoom('/models/loom.glb')` from the console or a
+ * `?loom=<same-origin path>` in the address; it is fitted to the cloth width.
+ */
+let loomSource: LoomSource = { kind: 'procedural' };
+{
+  const q = new URLSearchParams(location.search).get('loom');
+  if (q) {
+    // Same origin only: a link must not pull someone else's model into the scene.
+    try {
+      const u = new URL(q, location.href);
+      if (u.origin === location.origin) loomSource = { kind: 'glb', url: u.href };
+    } catch {
+      /* not a URL: keep the procedural loom */
+    }
+  }
+}
+function applyLoomSource(d: LoomDims): void {
+  loomRenderer.setAsset(proceduralLoom(d));
+  if (loomSource.kind === 'procedural') return;
+  loadLoom(loomSource, d)
+    .then((a) => {
+      if (loomD === d) {
+        loomRenderer.setAsset(a);
+        dirty = true;
+      }
+    })
+    .catch((err) => toast(`织机模型载入失败，用程序织机 · loom model failed, using the procedural loom: ${(err as Error).message}`));
+}
+function ensureLoom(): LoomDims | null {
+  if (!build) return null;
+  const s = build.state;
+  const H = s.rows * s.cellAspect;
+  if (!loomD || loomD.W !== s.warps || loomD.H !== H) {
+    loomD = loomDims(s.warps, H, s.cellAspect);
+    applyLoomSource(loomD);
+  }
+  return loomD;
+}
+function loomTimeline(): LoomTimeline | null {
+  if (!schedule || !build) return null;
+  if (loomTlFor !== schedule) {
+    loomTl = buildLoomTimeline(schedule, build.state.segments);
+    loomTlFor = schedule;
+  }
+  return loomTl;
+}
+/** Steps per second the shuttles move at (0 = paused: full motion at the slider's phase). */
+const loomSps = () => exportLoomSps ?? (weaving.playing ? weaving.stepsPerSec : 0);
+function loomFrameNow(): LoomFrame | null {
+  const tl = loomTimeline();
+  if (!tl) return null;
+  return loomFrameAt(tl, weaving.k ?? Infinity, loomSps());
+}
+const onLoom = () => stage === 'weave' && loomUi.m < 0.5;
+function loomLight(backlight: number): V3 {
+  const az = ((silk.lightAzimuth - 62) * Math.PI) / 180; // 转光 turns the side light round the room
+  const s: V3 = [LOOM_LIGHT_SIDE[0] * Math.cos(az) + LOOM_LIGHT_SIDE[2] * Math.sin(az), LOOM_LIGHT_SIDE[1], -LOOM_LIGHT_SIDE[0] * Math.sin(az) + LOOM_LIGHT_SIDE[2] * Math.cos(az)];
+  const v = s.map((x, i) => x + (LOOM_LIGHT_BACK[i] - x) * backlight) as V3;
+  const l = Math.hypot(...v);
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+/** The weaver's view: in front of the loom, a little above, looking down at the fell. */
+function loomOrbit(vw = canvas.width, vh = canvas.height, insets = true): Orbit {
+  const d = ensureLoom();
+  if (!d) return offFit();
+  const t = clothWorld(d, 0, d.W / 2, (d.H / d.cellAspect) * 0.62);
+  const fov = (28 * Math.PI) / 180;
+  // The whole loom in view, rack to cloth beam (dist found by eye at 16:10 and 16:9).
+  const dist = 2.9 * Math.max(d.W, 0.8 * d.H) * Math.max(1, (vh / vw) * 1.4);
+  const dpr = window.devicePixelRatio || 1;
+  const narrow = canvas.clientWidth < 760;
+  const inL = insets && !narrow ? 290 * dpr : 0, inR = insets && !narrow ? 230 * dpr : 0;
+  const ppu = vh / (2 * dist * Math.tan(fov / 2));
+  return { yaw: 0, pitch: 0.5, dist, tx: t[0] - (inL - inR) / 2 / ppu, ty: t[1], tz: t[2], fov };
+}
+/** Start the move to the loom or off it (1.6 s). */
+function setLoomView(v: 'loom' | 'off'): void {
+  if (loomUi.view === v && !loomMove) return;
+  loomUi.view = v;
+  if (v === 'loom') {
+    toggles.flipped = false; // the loom shows the face; the back is seen off the loom
+    flipAfterMove = false;
+  }
+  const to = v === 'loom' ? loomOrbit() : offFit();
+  loomMove = { from: { ...orbit }, to, m0: loomUi.m, m1: v === 'loom' ? 0 : 1, t: 0 };
+  flipYaw = null;
+  syncWeave();
+}
+const offFit = (): Orbit => {
   const d = window.devicePixelRatio || 1;
   const narrow = canvas.clientWidth < 760;
   return fitOrbit(surface(), canvas.width, canvas.height, narrow ? 0 : 290 * d, narrow ? 0 : 230 * d);
 };
-let flipYaw: number | null = null; // target yaw while turning over
+const lerpOrbit = (a: Orbit, b: Orbit, e: number): Orbit => {
+  let dy = b.yaw - a.yaw;
+  dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  const l = (x: number, y: number) => x + (y - x) * e;
+  return { yaw: a.yaw + dy * e, pitch: l(a.pitch, b.pitch), dist: a.dist * Math.pow(b.dist / a.dist, e), tx: l(a.tx, b.tx), ty: l(a.ty, b.ty), tz: l(a.tz, b.tz), fov: l(a.fov, b.fov) };
+};
+/** The scene around the cloth for one frame (undefined off the loom). */
+function loomViewFor(o: Orbit, sp: SilkParams, lf: LoomFrame | null, vw = canvas.width, vh = canvas.height): LoomView | undefined {
+  const d = loomNow();
+  if (!d || !build || loomUi.m >= 1) return undefined;
+  const light = loomLight(sp.backlight);
+  const lc = LOOM_LIGHT_COLOR.map((x) => x * sp.lightIntensity) as V3;
+  const fr = orbitFrame(o, vw / vh);
+  const pal = new Float32Array(build.state.paletteSize * 3);
+  for (let i = 0; i < pal.length; i++) pal[i] = srgbToLinear(build.state.palette[i] / 255);
+  const sc = lf ? composeLoomScene(d, loomUi.m, loomTimeline(), lf, pal) : { draws: [], wefts: [], focus: null };
+  loomFocus = sc.focus;
+  const f: LoomSceneFrame = {
+    viewProj: fr.viewProj, eye: fr.eye as V3, pxScale: vh / (2 * Math.tan(o.fov / 2)), yaw: o.yaw, pitch: o.pitch,
+    dims: d, m: loomUi.m, light, lightColor: lc, ambient: LOOM_AMBIENT, exposure: sp.exposure,
+    warpColor: sp.warpColor.map(srgbToLinear) as V3, parity: lf?.parity ?? 0, open: lf?.open ?? 0.25,
+    draws: sc.draws, wefts: sc.wefts, clear: [0.0155, 0.0155, 0.018], backlight: sp.backlight,
+  };
+  return { dims: d, m: loomUi.m, light, lightColor: lc, ambient: LOOM_AMBIENT, background: () => loomRenderer.background(f, vw, vh), after: () => loomRenderer.scene(f) };
+}
+/** World point on the warp sheet under a device pixel (zoom towards it on the loom). */
+function loomPick(px: number, py: number): V3 | null {
+  const d = loomNow();
+  if (!d) return null;
+  const B = loomBasis(d, loomUi.m);
+  const { origin, dir } = orbitRay(orbit, px, py, canvas.width, canvas.height);
+  const dn = dir[0] * B.Z[0] + dir[1] * B.Z[1] + dir[2] * B.Z[2];
+  if (Math.abs(dn) < 1e-6) return null;
+  const t = ((B.O[0] - origin[0]) * B.Z[0] + (B.O[1] - origin[1]) * B.Z[1] + (B.O[2] - origin[2]) * B.Z[2]) / dn;
+  return t > 0 ? [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t] : null;
+}
 let dirty = true;
 
 // ---- Undo: whole-drawing snapshots (cells are small: ≤ 480×300 bytes) ----
@@ -192,6 +357,7 @@ function rebuild(refit: boolean): boolean {
   build = b;
   schedule = null;
   tailData = null;
+  ensureLoom();
   tailRuns = computeRuns(b.state.segments).count; // cheap; the tails themselves are built in the weave stage
   if (stage === 'weave') ensureSchedule();
   uploadWithProgress();
@@ -205,10 +371,13 @@ function rebuild(refit: boolean): boolean {
   (window as unknown as { kesi: unknown }).kesi = {
     build, drawing, regions, assignments, cam, view, silk, anim, toggles, expert, renderer, orbit, shape, weaving,
     schedule: () => schedule,
+    loomUi, loomFocus: () => loomFocus,
+    loadLoom: (url: string | null) => { loomSource = url ? { kind: 'glb', url } : { kind: 'procedural' }; if (loomD) applyLoomSource(loomD); }, loomFrame: () => loomFrameNow(), setLoomView,
     tailOpts, applyTailCap: () => { applyTailCap(); if (build) renderStats(build, expert.slitMinRun, tailInfo()); dirty = true; },
     // Debug only: renders what is on the loom now (no finished-cloth setup, no export guard).
-    exportBlob: (kind: ImageView | 'card', size: ExportSize = '1080p') => kind === 'card' ? dataCardBlob({ build: build!, assignments, runs: tailRuns, slitMinRun: expert.slitMinRun }) : exportImage(exportHost, size, kind),
-    exportVideoBlob: (size: ExportSize = '1080p') => exportVideo(exportHost, size, () => {}, new AbortController().signal),
+    exportBlob: (kind: ImageView | 'card', size: ExportSize = '1080p', scene: ExportScene = 'off') => kind === 'card' ? dataCardBlob({ build: build!, assignments, runs: tailRuns, slitMinRun: expert.slitMinRun }) : exportImage(exportHost, size, kind, scene),
+    exportVideoBlob: (size: ExportSize = '1080p', scene: ExportScene = 'off') => exportVideo(exportHost, size, () => {}, new AbortController().signal, scene),
+    loomVideoFrame: (t: number) => exportHost.renderLoom!(t, 0),
     rebuild, commitDrawing, setStage, useImage, select: (s: Selection) => { selection = s; uploadHilite(); updateGrid(); dirty = true; },
     applyCard: (key: string) => onCard(CARDS.find((c) => c.key === key)!), markDirty: () => (dirty = true),
   };
@@ -272,6 +441,8 @@ function cellAt(e: PointerEvent | MouseEvent): { w: number; r: number; fx: numbe
   const dpr = window.devicePixelRatio || 1;
   let x: number, y: number;
   if (stage === 'weave') {
+    if (loomUi.m > 0 && loomUi.m < 1) return null;
+    if (loomUi.m === 0) return null; // on the loom: no cell picking (the cloth is tilted, partly hidden)
     const hit = orbitPick(orbit, surface(), e.offsetX * dpr, e.offsetY * dpr, canvas.width, canvas.height);
     if (!hit) return null;
     [x, y] = hit;
@@ -523,7 +694,12 @@ const weavePanel = document.createElement('section');
 weavePanel.className = 'panel weave';
 weavePanel.innerHTML = `
   <p class="hint"><span class="zh">通经断纬：每块颜色各用一梭，交界处留下缝。</span><span class="en">Continuous warp, discontinuous weft: one shuttle per colour block, slits where colours meet.</span></p>
+  <div class="row view">
+    <button data-v="loom">织机上 on the loom</button>
+    <button data-v="off">下机 off the loom</button>
+  </div>
   <div class="row col">
+    <button data-t="follow">跟随梭子 follow the shuttle</button>
     <button data-t="backlit">逆光 hold to the light</button>
     <button data-t="flipped">翻面 turn over</button>
     <button data-t="slits">标缝 mark slits</button>
@@ -543,7 +719,7 @@ weavePanel.innerHTML = `
   <p class="note mode-note"></p>
   <div class="lbl">输出 export</div>
   <div class="export">
-    <div class="row"><select class="exp-size"><option value="4K">4K 3840×2160</option><option value="1080p">1080p 1920×1080</option></select></div>
+    <div class="row"><select class="exp-scene"><option value="loom">织机上 on the loom</option><option value="off">下机 off the loom</option></select><select class="exp-size"><option value="4K">4K 3840×2160</option><option value="1080p">1080p 1920×1080</option></select></div>
     <div class="row">
       <button data-exp="front">正面 front</button>
       <button data-exp="back">背面 back</button>
@@ -553,10 +729,11 @@ weavePanel.innerHTML = `
       <button data-exp="card">数据卡 data card</button>
       <button data-exp="video">视频 video · mp4</button>
     </div>
-    <p class="note">图片和视频按固定尺寸逐帧离屏渲染，导出的是织完的成品。视频 24 秒：环绕 → 逆光 → 翻面看线头（需要 Chrome）。<br><span class="en">Fixed-size, frame-by-frame renders of the finished cloth. Video, 24 s: orbit → backlight → turn over to the tails (Chrome).</span></p>
+    <p class="note">图片和视频按固定尺寸逐帧离屏渲染。图片是织完的成品（背面总是下机看）。视频 24 秒：织机上 = 整幅织一遍，再下机；下机 = 环绕 → 逆光 → 翻面看线头（需要 Chrome）。<br><span class="en">Fixed-size, frame-by-frame renders. Images show the finished cloth (the back is always off the loom). Video, 24 s: on the loom = the whole cloth woven, then taken off; off the loom = orbit → backlight → turn over to the tails (Chrome).</span></p>
   </div>`;
 left.appendChild(weavePanel);
 const weaveBtns = [...weavePanel.querySelectorAll<HTMLButtonElement>('[data-t]')];
+const viewBtns = [...weavePanel.querySelectorAll<HTMLButtonElement>('[data-v]')];
 
 // ---- Annotations (SPEC §5.3) ----
 const annos = new AnnotationLayer(document.body);
@@ -567,6 +744,11 @@ function projectCell(warp: number, row: number, gap = false): [number, number] |
   const fr = orbitFrame(orbit, canvas.width / canvas.height);
   const sf = surface();
   const u = (warp + (gap ? 1 : 0.5)) / s.warps, v = (row + 0.5) / s.rows;
+  const dn = loomUi.m < 1 ? loomNow() : null;
+  if (dn) {
+    const q = clothWorld(dn, loomUi.m, warp + (gap ? 1 : 0.5), row + 0.5);
+    return projectWorld(fr.viewProj, q);
+  }
   const p = clothSurface(sf, u, v);
   // Hidden behind the cloth: the surface normal points away from the eye.
   const e = 1e-3, pu = clothSurface(sf, u + e, v), pv = clothSurface(sf, u, v + e);
@@ -586,14 +768,49 @@ function projectCell(warp: number, row: number, gap = false): [number, number] |
   return [(nx * 0.5 + 0.5) * canvas.clientWidth, (0.5 - ny * 0.5) * canvas.clientHeight];
 }
 
+function projectWorld(m: Float32Array, p: V3): [number, number] | null {
+  const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
+  const y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+  const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+  if (w <= 0) return null;
+  const nx = x / w, ny = y / w;
+  if (Math.abs(nx) > 1 || Math.abs(ny) > 1) return null;
+  return [(nx * 0.5 + 0.5) * canvas.clientWidth, (0.5 - ny * 0.5) * canvas.clientHeight];
+}
+
 // ---- Export (SPEC §5.4 / §9) ----
 let exporting = false;
 let exportSilk: SilkParams = silk; // frozen copy while exporting (the light must not move mid-video)
 const exportHost: ExportHost = {
   canvas,
   surface: () => surface(),
-  render: (o, backlight) =>
-    renderer.render(cam, view, { ...exportSilk, backlight }, { orbit: o, surface: surface(), stepK: Infinity, showTails: tailOpts.show }),
+  render: (o, backlight) => {
+    const m = loomUi.m;
+    loomUi.m = 1;
+    renderer.render(cam, view, { ...exportSilk, backlight }, { orbit: o, surface: surface(), stepK: Infinity, showTails: tailOpts.show });
+    loomUi.m = m;
+  },
+  renderLoom: (t, backlight) => {
+    const sp = { ...exportSilk, backlight };
+    const sch = schedule;
+    const w = canvas.width, h = canvas.height;
+    const m0 = loomUi.m;
+    let o = loomOrbit(w, h, false);
+    if (t === null) {
+      loomUi.m = 0;
+      weaving.k = null;
+    } else {
+      const shot = loomVideoShot(t);
+      loomUi.m = shot.m;
+      weaving.k = shot.progress === null || !sch ? null : shot.progress * sch.stepCount;
+      o.yaw = shot.yaw;
+      o = lerpOrbit(o, stillOrbit(surface(), w, h, 'front'), shot.m);
+    }
+    applyProgress(t === null || t === 0);
+    const lf = loomUi.m < 1 ? loomFrameNow() : null;
+    renderer.render(cam, view, sp, { orbit: o, surface: surface(), stepK: Infinity, showTails: tailOpts.show, loom: loomViewFor(o, sp, lf, w, h) });
+    loomUi.m = m0;
+  },
 };
 
 /** Run an export on the finished cloth, covering the screen; restores the weaving state after. */
@@ -607,6 +824,7 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
   }
   const saved = { k: weaving.k, playing: weaving.playing };
   exportSilk = { ...silk };
+  const scene = expScene.value as ExportScene;
   const ac = new AbortController();
   const cover = document.createElement('div');
   cover.className = 'export-cover';
@@ -615,6 +833,8 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
   document.body.appendChild(cover);
   const bar = cover.querySelector('progress')!, label = cover.querySelector('.exp-n')!;
   try {
+    ensureSchedule();
+    exportLoomSps = scene === 'loom' && schedule ? schedule.stepCount / 19 : null; // the loom video weaves the cloth in 19 s
     weaving.playing = false;
     weaving.k = null;
     annos.clear();
@@ -627,11 +847,12 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
       const blob = await exportVideo(exportHost, size, (f, n) => {
         bar.value = f / n;
         label.textContent = `${f} / ${n} frames`;
-      }, ac.signal);
-      download(blob, `kesi-orbit-backlight-back-${size}.mp4`);
+      }, ac.signal, scene);
+      download(blob, scene === 'loom' ? `kesi-loom-weaving-${size}.mp4` : `kesi-orbit-backlight-back-${size}.mp4`);
       toast(`视频已导出 · video exported (${(blob.size / 1e6).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
     } else {
-      download(await exportImage(exportHost, size, kind), `kesi-${kind}-${size}.png`);
+      const sc = kind === 'back' ? 'off' : scene;
+      download(await exportImage(exportHost, size, kind, sc), `kesi-${sc === 'loom' ? 'loom-' : ''}${kind}-${size}.png`);
     }
   } catch (err) {
     if ((err as Error).name === 'AbortError') toast('已取消导出 · export cancelled');
@@ -641,6 +862,7 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
     weaving.k = saved.k;
     weaving.playing = saved.playing;
     exportSilk = silk;
+    exportLoomSps = null;
     exporting = false;
     applyProgress(true);
     updateWeaveUi(true);
@@ -649,6 +871,7 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
   }
 }
 const expSize = weavePanel.querySelector<HTMLSelectElement>('.exp-size')!;
+const expScene = weavePanel.querySelector<HTMLSelectElement>('.exp-scene')!;
 weavePanel.querySelectorAll<HTMLButtonElement>('[data-exp]').forEach((b) =>
   b.addEventListener('click', () => void runExport(b.dataset.exp as ImageView | 'card' | 'video', expSize.value as ExportSize)),
 );
@@ -763,7 +986,12 @@ function applyProgress(full = false): void {
   // Only the weave stage shows progress: elsewhere the cloth is finished and
   // no schedule is built (drawing edits would otherwise re-schedule).
   const sch = stage === 'weave' && weaving.k !== null ? ensureSchedule() : null;
-  const k = sch && weaving.k !== null && weaving.k < sch.stepCount ? Math.floor(weaving.k) : -1;
+  let k = sch && weaving.k !== null && weaving.k < sch.stepCount ? Math.floor(weaving.k) : -1;
+  // On the loom a step's weft joins the cloth once the comb has beaten it.
+  if (k >= 0 && sch && onLoom()) {
+    const lf = loomFrameNow();
+    if (lf) k = lf.texStep >= sch.stepCount ? -1 : lf.texStep;
+  }
   if (!full && k === shownK) return;
   if (sch && k >= 0 && k > shownK && !exporting)
     // From the finished cloth (shownK < 0) only the step landed on is announced.
@@ -772,6 +1000,13 @@ function applyProgress(full = false): void {
   writeStepStates(packed, sch ?? { order: new Uint32Array(0), cellStart: new Uint32Array(0), cells: new Uint32Array(0) }, k, s.cellState, full || shownK < 0 ? -1 : shownK);
   shownK = k;
   renderer.uploadState(s, packed);
+  if (stage === 'weave' && loomD) {
+    const f = fellRows(packed, s.warps, s.rows);
+    let lo = Infinity;
+    for (let w = 0; w < f.length; w++) lo = Math.min(lo, f[w]);
+    loomMinFell = Number.isFinite(lo) ? lo : 0;
+    loomRenderer.uploadWarps(loomD, f);
+  }
   updateFuzz();
   dirty = true;
   updateWeaveUi();
@@ -810,7 +1045,11 @@ progressEl.oninput = () => {
   applyProgress();
   updateWeaveUi(true);
 };
-const speedOf = (v: number) => Math.round(2 * Math.pow(10, (v / 1000) * 3)); // 2 .. 2000 steps/s
+// 0.5 .. 2000 steps/s: at the slow end each pass is shown in full (drop, shed, comb).
+const speedOf = (v: number) => {
+  const x = 0.5 * Math.pow(4000, v / 1000);
+  return x < 10 ? Math.round(x * 10) / 10 : Math.round(x);
+};
 speedEl.oninput = () => {
   weaving.stepsPerSec = speedOf(+speedEl.value);
   speedOut.textContent = `${weaving.stepsPerSec} 步/s`;
@@ -833,14 +1072,24 @@ modeBtns.forEach((b) => (b.onclick = () => {
 }));
 
 function syncWeave(): void {
-  const on: Record<string, boolean> = { backlit: toggles.backlit, flipped: toggles.flipped, slits: view.showSlits, rotate: anim.autoRotate };
+  const on: Record<string, boolean> = { backlit: toggles.backlit, flipped: toggles.flipped, slits: view.showSlits, rotate: anim.autoRotate, follow: loomUi.follow };
   weaveBtns.forEach((b) => b.classList.toggle('on', on[b.dataset.t!]));
+  viewBtns.forEach((b) => b.classList.toggle('on', b.dataset.v === loomUi.view));
+  weaveBtns.forEach((b) => b.dataset.t === 'follow' && (b.disabled = loomUi.view !== 'loom'));
 }
 weaveBtns.forEach((b) => {
   b.onclick = () => {
     const t = b.dataset.t!;
     if (t === 'backlit') toggles.backlit = !toggles.backlit;
-    if (t === 'flipped') {
+    if (t === 'follow') {
+      loomUi.follow = !loomUi.follow;
+      if (!loomUi.follow) setLoomViewCamera();
+    }
+    if (t === 'flipped' && loomUi.view === 'loom') {
+      // The back cannot be seen on the loom: take the cloth off first.
+      setLoomView('off');
+      flipAfterMove = true;
+    } else if (t === 'flipped') {
       toggles.flipped = !toggles.flipped;
       // Turn over: orbit half a turn round the vertical axis.
       flipYaw = (flipYaw ?? orbit.yaw) + Math.PI;
@@ -852,6 +1101,20 @@ weaveBtns.forEach((b) => {
   };
 });
 
+/** A hand on the camera ends the camera move; the cloth still finishes where it was going. */
+function cancelLoomMove(): void {
+  if (!loomMove) return;
+  const wasOn = onLoom();
+  loomUi.m = loomMove.m1;
+  loomMove = null;
+  flipAfterMove = false;
+  if (wasOn !== onLoom()) applyProgress(true);
+  syncWeave();
+}
+function setLoomViewCamera(): void {
+  loomMove = { from: { ...orbit }, to: fitOrbitNow(), m0: loomUi.m, m1: loomUi.m, t: 0 };
+}
+viewBtns.forEach((b) => (b.onclick = () => setLoomView(b.dataset.v as 'loom' | 'off')));
 const stageBtns = [...document.querySelectorAll<HTMLButtonElement>('#stages button')];
 stageBtns.forEach((b) => (b.onclick = () => setStage(b.dataset.stage as Stage)));
 function setStage(s: Stage): void {
@@ -865,11 +1128,15 @@ function setStage(s: Stage): void {
   if (s !== 'weave') {
     toggles.flipped = false;
     flipYaw = null;
+    flipAfterMove = false;
     weaving.playing = false;
     applyProgress(true); // finished cloth outside the weave stage
   } else {
     ensureSchedule();
     ensureTails();
+    ensureLoom();
+    loomUi.m = loomUi.view === 'loom' ? 0 : 1;
+    loomMove = null;
     applyProgress(true); // the schedule may have changed while away
     Object.assign(orbit, fitOrbitNow());
     updateWeaveUi(true);
@@ -942,7 +1209,10 @@ let stroke: { snap: Snap; x: number; y: number } | null = null;
 let down: { x: number; y: number } | null = null;
 
 attachCameraControls(canvas, cam, fit, () => (dirty = true), (e) => stage !== 'draw' || space || e.button !== 0, () => stage !== 'weave');
-attachOrbitControls(canvas, orbit, surface, fitOrbitNow, () => stage === 'weave', () => (dirty = true));
+attachOrbitControls(canvas, orbit, surface, fitOrbitNow, () => stage === 'weave', () => {
+  dirty = true;
+  cancelLoomMove(); // a hand on the camera ends a move
+}, (px, py) => (loomUi.m < 1 ? loomPick(px, py) : undefined) as V3 | null);
 
 function applyTool(x: number, y: number): void {
   const color = draw.tool === 'eraser' ? 0 : draw.color;
@@ -1247,6 +1517,38 @@ function frame(now: number): void {
       syncWeave();
     }
   }
+  if (loomMove && stage === 'weave') {
+    loomMove.t = Math.min(1, loomMove.t + dt / 1.6);
+    const e = loomMove.t * loomMove.t * (3 - 2 * loomMove.t);
+    const wasOn = onLoom();
+    loomUi.m = loomMove.m0 + (loomMove.m1 - loomMove.m0) * e;
+    Object.assign(orbit, lerpOrbit(loomMove.from, loomMove.to, e));
+    if (wasOn !== onLoom()) applyProgress(true); // laid weft shows off the loom, not on it
+    if (loomMove.t >= 1) {
+      loomMove = null;
+      if (flipAfterMove) {
+        flipAfterMove = false;
+        toggles.flipped = true;
+        flipYaw = orbit.yaw + Math.PI;
+        syncWeave();
+      }
+    }
+    dirty = true;
+  }
+  if (loomUi.follow && loomFocus && !loomMove && onLoom()) {
+    // 跟随梭子: the camera target eases to the passing shuttle.
+    const r = Math.min(1, 4 * dt);
+    orbit.tx += (loomFocus[0] - orbit.tx) * r;
+    orbit.ty += (loomFocus[1] - orbit.ty) * r;
+    orbit.tz += (loomFocus[2] - orbit.tz) * r;
+    if (loomD) orbit.dist += (0.55 * loomD.W - orbit.dist) * r;
+    dirty = true;
+  }
+  if (stage === 'weave' && loomUi.m === 0 && !loomMove && Math.abs(orbit.yaw) > LOOM_YAW_MAX) {
+    // On the loom the back is not drawn (no tails there): stay in front; 下机 to see the back.
+    orbit.yaw = Math.sign(orbit.yaw) * LOOM_YAW_MAX;
+    dirty = true;
+  }
   if (weaving.playing && stage === 'weave' && schedule) {
     weaving.k = (weaving.k ?? 0) + weaving.stepsPerSec * dt;
     if (weaving.k >= schedule.stepCount) {
@@ -1267,10 +1569,11 @@ function frame(now: number): void {
   }
   if (dirty) {
     if (stage === 'weave') {
-      renderer.render(cam, view, silk, { orbit, surface: surface(), stepK: currentStepK(), showTails: tailOpts.show });
+      const lf = loomUi.m < 1 ? loomFrameNow() : null;
+      renderer.render(cam, view, silk, { orbit, surface: surface(), stepK: currentStepK(), showTails: tailOpts.show, loom: loomViewFor(orbit, silk, lf) });
     }
     else renderer.render(cam, view, { ...silk, mode: 'draft' }, undefined, [0.914, 0.89, 0.839]);
-    dirty = false;
+    dirty = stage === 'weave' && weaving.playing && loomUi.m < 1; // shuttles move every frame
   }
   requestAnimationFrame(frame);
 }
