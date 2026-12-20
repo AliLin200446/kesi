@@ -555,3 +555,49 @@ Loom scene (B2) and 织机上 / 下机 views (B3). Review findings handled:
 
 Browser checks (Safari/WebKit pane, 3200×2000 canvas): 8.3 ms median frame at 1 / 40 / 600 steps/s with 240 warps; getError 0; loom front/backlit stills and the 24 s loom video (1080p, 45 MB) exported and frames inspected; light hands over without a jump when leaving the loom; GLB failure falls back to the procedural loom.
 Deployed to production kesi.alilinlab.com at the user's request (2026-12-20).
+
+## REVIEW (Step 1 画, UX brief) — reviewer subagent, 2026-12-20
+
+Scope: uncommitted working tree (src/main.ts, src/render/shaders/cloth.frag, src/ui/draw-panel.ts, src/ui/style.css). I read code, docs and tests only; no browser was run, so nothing visual is verified.
+
+Checklist
+1. 越界: pass. Only the four files above; no new dependency; src/weave and contracts untouched.
+2. 契约一致性: n/a (no data format change). The draft texture reads cells by `ivec2(cellF)` (row 0 at the bottom), same as before.
+3. 边界情况:
+   - Eraser removal (grep over src, README, docs, index.html, css): no `eraser` / `'e'` key / eraser cursor / colour-0 painting left in src; the only hit is the explanatory doc comment draw-panel.ts:4. Stale docs: README.md:246 and docs/SPEC.md:86 (should 1, 2). Old HANDOFF entries mention the eraser but are append-only.
+   - Shade normalisation (node script, 2000×2000 samples, both parities): mean of `(0.86 + 0.08·across + 0.06·crest·across)/0.93` = 1.00003. Hand check: E[across] = 2/π, E[crest] = 1/2 → 0.86 + 0.0509 + 0.0191 = 0.9300. So brightness does not step as `vis` fades. tonePick is zero-mean and goes with `vis`.
+   - vis onset vs cell aspect (cellAspect = 1/0.62 = 1.61): `min(cellPx.x, 2·cellPx.y)` is always bound by cellPx.x, so ribs start at 3 px/warp and picks at ≈2.4 px/pick: no aliasing at the default aspect. The `2.0 *` is the wrong way round (nit 1).
+   - Hint fade: base opacity 0, `.in` removed → reflow → text swapped while invisible → `.in` re-added; no flash. Re-entering ① from another stage replays the animation (display none → block restarts CSS animations) even though setHint early-outs on the same text. Pass.
+   - Undo/redo: buttons in `.history` (main panel) and ⌘Z / ⇧⌘Z (main.ts:1361) still wired. Pass.
+   - Eyedropper: I key (main.ts:1386) and the 更多 button both set it; a pick sets colour and returns to brush (main.ts:1247–1252); clicking a swatch while picking returns to brush (draw-panel.ts:155). Pass (see nit 5, 6).
+   - Stats hiding: `body[data-stage='draw'] #stats/#hover/#source` only (style.css:217); other stages unchanged. Camera top inset 96 only for draw on wide screens (main.ts:342).
+   - hilite (selection + fill preview) is still applied after the texture (cloth.frag:672). Old 30 % warp-colour mix is gone, so draft colours are now the thread colour ±~7 % linear (≈ ±3 % sRGB) at default zoom: truer than before.
+6. 测试与构建: `npx tsc --noEmit` clean; `npx vitest run` 14 files / 158 tests pass; `npx vite build` ok (chunk-size warning only). No new rules, so no new tests needed.
+
+**must**
+- none.
+
+**should**
+1. README.md:246 still describes「画笔 / 油漆桶 / 橡皮 / 吸管 (keys B / G / E / I)」. Fix: rewrite to 色线 + 画笔 / 填充 (B / G) on the panel, 吸管 (I), 线架, 示范 / 空白 / 导入图片 under 更多; no eraser and why (the ground is a thread); one hint line top centre; no numbers in ①.
+2. docs/SPEC.md:86 still lists「橡皮（画成地色）」. Fix: insert a dated note under that line (insert-only, as after Phase 7b) recording the user's 2026-12-20 brief: no eraser, picker/rack/import under 更多.
+3. Narrow screens (< 760 px): `#tool-hint` is `white-space: nowrap` (style.css:211) and the bilingual brush hint is ~60 chars at 13 px (~450 px), so it runs off both edges on a phone; and the narrow camera inset stays `top: 64` (main.ts:341) while the hint sits at top 60, so it overlaps the drawing. Fix: in the narrow media query give `#tool-hint { white-space: normal; max-width: calc(100vw - 24px); text-align: center; }` and use `top: stage === 'draw' ? 100 : 64` in the narrow branch.
+4. The lil-gui「专家 expert」panel (main.ts:1402) is still on screen in ①; opened, it shows dev wording (「渲染 render: silk / flat」 main.ts:1453,「(look only)」 main.ts:1464) and many numbers, against "no dev words / no numbers in ①". Fix: `body[data-stage='draw'] .lil-gui { display: none; }` now (or fold it into 更多 later in step 2).
+5. cloth.frag:668–671: toneRow / toneWarp are applied at every zoom with no filtering. Below ~1 px per row/warp each pixel point-samples a random row's hash, so the canvas crawls (±2.5 %) while panning/zooming out. Fix: `col *= 1.0 + (0.035*toneRow) * smoothstep(0.75, 1.5, cellPx.y) + (0.015*toneWarp) * smoothstep(0.75, 1.5, cellPx.x);` (both zero-mean, so no brightness step).
+
+**nit**
+1. cloth.frag:659: `min(cellPx.x, 2.0 * cellPx.y)` should be `min(cellPx.x, 0.5 * cellPx.y)` (pixels per pick, 2 picks/row) to match the comment "fading in from ~2 px a pick". Dead at today's aspect, but wrong if the row ratio (a documented GUI parameter, craft-constants.ts:18–22) comes back: at rowRatio 2 the picks would switch on at 0.75 px.
+2. cloth.frag:638–639: the comment "flat thread colours, with the warps showing through" is stale (the warps no longer show; and "flat" is a word the brief wants gone). Reword.
+3. cloth.frag:657: 2 picks/row is hard-coded while silk uses `uPicksPerRow` (2–8, look only). Fine as a choice; say so in the comment or use the uniform.
+4. style.css:213: no `prefers-reduced-motion` guard for the hint fade. Add `@media (prefers-reduced-motion: reduce) { #tool-hint.in { animation: none; opacity: 1; } }`.
+5. With 更多 closed, pressing I activates a tool whose button is hidden, so only the cursor and hint show it. Fix: open `details.more` in `setTool('eyedropper')`, or mark 更多 itself `.on` while a more-tool is active.
+6. main.ts:1249: a pick always returns to brush, even if the picker was entered from 填充. Fix: remember the previous tool and return to it.
+7. draw-panel.ts:44: the brush hint lost "[ ] 调大小"; the bracket keys are now only in the slider tooltip. Fix: keep a short "· [ ]" in the hint or a visible key hint by the slider.
+8. draw-panel.ts:152: non-default threads now get an empty title (index removed). Fine; optionally show the rgb.
+9. Out of scope for step 1, for step 2–4: dev words still in other stages — hud.ts:28「待织」, technique-grid.ts:117/182「示意」, hud.ts:8「平缂 flat」, main.ts:188 "procedural loom", main.ts:569 "after the MVP".
+
+**Blockers**: none.
+**Not verified**: everything visual (texture look at default and extreme zoom, moiré on a real display, hint fade timing, 更多 layout, narrow layout).
+
+## DONE (Step 1 画, UX brief, after REVIEW) — Claude, 2026-12-20
+
+Handled: should 1–2 (README / SPEC updated, insert-only, dated), should 3 (hint wraps on narrow screens; draw-stage narrow top inset 104), should 4 (expert lil-gui hidden in ①), should 5 (row / warp tones fade out below ~1.5 px a cell). Nits 1–5, 7, 8 done (pick visibility uses px per pick; comment no longer says "flat"; two picks per row noted; reduced-motion guard; I opens 更多; brush hint mentions [ ]; every swatch has a name). Left: nit 6 (a pick returns to the brush), nit 9 (dev wording in ② / ③, for steps 3–4). Browser: texture checked at default, ×3 and ×9 zoom; getError 0; 158 tests, build OK.

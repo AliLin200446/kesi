@@ -338,8 +338,8 @@ const fit = () => {
   const d = window.devicePixelRatio || 1;
   const narrow = canvas.clientWidth < 760;
   const l = narrow
-    ? { left: 12, right: 12, top: 64, bottom: canvas.clientHeight * 0.46 + 12 }
-    : { left: stage === 'weave' ? 250 : 330, right: 250, top: 70, bottom: 40 };
+    ? { left: 12, right: 12, top: stage === 'draw' ? 104 : 64, bottom: canvas.clientHeight * 0.46 + 12 }
+    : { left: stage === 'weave' ? 250 : 330, right: 250, top: stage === 'draw' ? 96 : 70, bottom: 40 }; // ① leaves room for the hint line
   return fitCamera(extent(), canvas.width, canvas.height, {
     left: l.left * d, right: l.right * d, top: l.top * d, bottom: l.bottom * d,
   });
@@ -623,7 +623,7 @@ const drawPanel = new DrawPanel(left, draw, {
     drawPanel.setPalette(p);
     rebuild(false);
   },
-  onDemo: () => replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud (procedural)'),
+  onDemo: () => replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud'),
   onBlank: () => replaceDrawing(createDrawing(expert.warps, expert.rows), '空白 blank'),
   onImage: () => pickImage(useImage, toast),
   onUndo: undo,
@@ -1149,27 +1149,36 @@ function setStage(s: Stage): void {
   Object.assign(cam, fit());
   dirty = true;
 }
+/** The one line of guidance at the top centre; fades in when it changes. */
+let hintText = '';
+function setHint(t: string): void {
+  if (t === hintText) return;
+  hintText = t;
+  toolHint.classList.remove('in');
+  void toolHint.offsetWidth; // restart the fade
+  toolHint.textContent = t;
+  toolHint.classList.add('in');
+}
 function updateCursor(): void {
-  canvas.dataset.cursor = stage === 'draw' ? (draw.tool === 'brush' || draw.tool === 'eraser' ? 'paint' : draw.tool) : stage === 'tech' ? 'pick' : 'grab';
-  toolHint.textContent = TOOLS.find((t) => t.id === draw.tool)!.hint;
+  canvas.dataset.cursor = stage === 'draw' ? (draw.tool === 'brush' ? 'paint' : draw.tool) : stage === 'tech' ? 'pick' : 'grab';
+  setHint(TOOLS.find((t) => t.id === draw.tool)!.hint);
   updateBrushCursor();
   updateFillPreview();
 }
 
 // ---- Brush cursor and fill preview (draw stage) ----
 function updateBrushCursor(): void {
-  const show = stage === 'draw' && !space && lastPointer?.inside && (draw.tool === 'brush' || draw.tool === 'eraser');
+  const show = stage === 'draw' && !space && lastPointer?.inside && draw.tool === 'brush';
   brushCursor.style.display = show ? 'block' : 'none';
   if (!show || !lastPointer) return;
   const dpr = window.devicePixelRatio || 1;
   const d = Math.max(4, (draw.brush * cam.scale) / dpr);
-  const ci = draw.tool === 'eraser' ? 0 : draw.color;
+  const ci = draw.color;
   const p = drawing.palette;
   brushCursor.style.width = brushCursor.style.height = `${d}px`;
   brushCursor.style.left = `${lastPointer.x}px`;
   brushCursor.style.top = `${lastPointer.y}px`;
   brushCursor.style.color = `rgb(${p[ci * 3]},${p[ci * 3 + 1]},${p[ci * 3 + 2]})`;
-  brushCursor.style.background = draw.tool === 'eraser' ? 'rgba(255,255,255,0.12)' : 'transparent';
 }
 function updateFillPreview(c: { w: number; r: number } | null = lastPointer?.inside ? hoverCell : null): void {
   const want = stage === 'draw' && !space && draw.tool === 'fill' && !!c;
@@ -1215,8 +1224,7 @@ attachOrbitControls(canvas, orbit, surface, fitOrbitNow, () => stage === 'weave'
 }, (px, py) => (loomUi.m < 1 ? loomPick(px, py) : undefined) as V3 | null);
 
 function applyTool(x: number, y: number): void {
-  const color = draw.tool === 'eraser' ? 0 : draw.color;
-  paintBrush(drawing, x, y, draw.brush, color);
+  paintBrush(drawing, x, y, draw.brush, draw.color);
 }
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || space) return;
@@ -1226,7 +1234,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (stage !== 'draw') return;
   const [px, py] = cellPos(e);
-  if ((draw.tool === 'brush' || draw.tool === 'eraser') && stampTouches(px, py)) {
+  if (draw.tool === 'brush' && stampTouches(px, py)) {
     canvas.setPointerCapture(e.pointerId);
     stroke = { snap: snap(), x: px, y: py };
     applyTool(px, py);
@@ -1289,7 +1297,7 @@ canvas.addEventListener('pointermove', (e) => {
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
     for (const ev of evs.length ? evs : [e]) {
       const [x, y] = cellPos(ev);
-      paintStroke(drawing, stroke.x, stroke.y, x, y, draw.brush, draw.tool === 'eraser' ? 0 : draw.color, stampTouches);
+      paintStroke(drawing, stroke.x, stroke.y, x, y, draw.brush, draw.color, stampTouches);
       stroke.x = x;
       stroke.y = y;
     }
@@ -1375,8 +1383,10 @@ window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === 'b') drawPanel.setTool('brush');
     if (k === 'g') drawPanel.setTool('fill');
-    if (k === 'e') drawPanel.setTool('eraser');
-    if (k === 'i') drawPanel.setTool('eyedropper');
+    if (k === 'i') {
+      drawPanel.showMore(); // its button lives under 更多
+      drawPanel.setTool('eyedropper');
+    }
     if (e.key === '[' || e.key === ']') {
       // Bigger brushes step faster.
       const step = draw.brush >= 20 ? 4 : draw.brush >= 10 ? 2 : 1;
@@ -1485,7 +1495,7 @@ function resize(): void {
 }
 window.addEventListener('resize', resize);
 resize();
-setSourceName('云纹示范 demo cloud (procedural)');
+setSourceName('云纹示范 demo cloud');
 rebuild(true);
 setStage('draw');
 

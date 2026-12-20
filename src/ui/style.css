@@ -204,12 +204,24 @@ body[data-stage='weave'] .panel button.on { background: #d9d3c7; color: #111; }
 .panel .tools button:hover::after { opacity: 1; }
 .panel .size input { flex: 1; accent-color: #2b2723; }
 .panel .size output { font-family: var(--mono); width: 20px; text-align: right; }
+/* One line of guidance, top centre; it fades in (500 ms) whenever it changes. */
 #tool-hint {
-  position: fixed; top: 58px; left: 50%; transform: translateX(-50%);
-  font: 12px var(--serif); color: var(--ink); background: rgba(255, 255, 255, 0.6);
-  padding: 4px 12px; border-radius: 4px; pointer-events: none; white-space: nowrap; display: none;
+  position: fixed; top: 60px; left: 50%; transform: translateX(-50%);
+  font: 13px var(--serif); letter-spacing: 0.04em; color: var(--dim);
+  pointer-events: none; white-space: nowrap; display: none; opacity: 0;
 }
+@media (max-width: 760px) { #tool-hint { white-space: normal; width: calc(100vw - 24px); text-align: center; } }
+@media (prefers-reduced-motion: reduce) { #tool-hint.in { animation: none; opacity: 1; } }
+#tool-hint.in { animation: hint-in 500ms ease-out forwards; }
+@keyframes hint-in { from { opacity: 0; } to { opacity: 1; } }
 body[data-stage='draw'] #tool-hint { display: block; }
+/* ① 画 shows no numbers: the drawing is the only thing to look at. */
+body[data-stage='draw'] #stats, body[data-stage='draw'] #hover, body[data-stage='draw'] #source, body[data-stage='draw'] .lil-gui.root { display: none; }
+.panel .history { gap: 4px; }
+.panel .history button { width: 34px; padding: 3px 0; font-size: 14px; }
+.panel details.more { margin-top: 12px; }
+.panel details.more[open] > summary { margin-bottom: 8px; }
+.panel details.more .lbl { margin-top: 8px; }
 #brush-cursor {
   position: fixed; left: 0; top: 0; pointer-events: none; border-radius: 50%; display: none;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(0, 0, 0, 0.45);

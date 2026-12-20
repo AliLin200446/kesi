@@ -1,11 +1,13 @@
 /**
- * 画 panel: tools, brush size, the 12 shuttles (palette), the expert thread
- * rack, demo / blank / image buttons, undo / redo. Plain DOM.
+ * 画 panel: the shuttles (palette), brush and fill, brush size, undo / redo;
+ * under 更多 (more): the picker, the thread rack, demo / blank / image.
+ * There is no eraser: in kesi nothing is rubbed out, a cell only takes
+ * another thread, and the ground is a thread too (shuttle #0). Plain DOM.
  */
 import { DEFAULT_THREADS, threadRack } from '../weave/drawing';
 import { MAX_PALETTE_SIZE } from '../weave/craft-constants';
 
-export type Tool = 'brush' | 'fill' | 'eraser' | 'eyedropper';
+export type Tool = 'brush' | 'fill' | 'eyedropper';
 
 export interface DrawUI {
   tool: Tool;
@@ -34,17 +36,14 @@ const ICON: Record<Tool, string> = {
   brush: svg('<path d="M20 3 11.5 11.5"/><path d="M13.5 9.5l1 1"/><path d="M11.5 11.5c-2-.5-4 .5-4.6 2.6-.4 1.6-1.2 3.4-3.9 4.9 3.6 1.3 7.4.4 8.6-2.1.8-1.6.6-3.3-.1-5.4z"/>'),
   // a tipped pail with paint running off its lip
   fill: svg('<path d="M5 11 12 4l7 7-7 7z"/><path d="M5 11h14"/><path d="M19.5 13.5c1 1.4 1.5 2.4 1.5 3.1a1.5 1.5 0 0 1-3 0c0-.7.5-1.7 1.5-3.1z"/><path d="M9 7 6.5 4.5"/>'),
-  // a slanted block eraser with its band
-  eraser: svg('<path d="M15 4l6 6-9.5 9.5H6L3 16.5z"/><path d="M8.5 10.5l6 6"/><path d="M11.5 19.5H21"/>'),
   // a dropper: bulb, collar, glass tube
   eyedropper: svg('<path d="M14.5 6.5l3 3"/><path d="M16 5a2.1 2.1 0 0 1 3 3l-1.5 1.5-3-3z"/><path d="M14.5 8 6 16.5 5 19l2.5-1L16 9.5"/>'),
 };
 
-export const TOOLS: { id: Tool; zh: string; en: string; key: string; hint: string }[] = [
-  { id: 'brush', zh: '画笔', en: 'Brush', key: 'B', hint: '画笔：拖动来画，[ ] 调大小 · Brush: drag to paint, [ ] to resize' },
-  { id: 'fill', zh: '油漆桶', en: 'Fill', key: 'G', hint: '油漆桶：点一下填满高亮的区域 · Fill: click to fill the highlighted area' },
-  { id: 'eraser', zh: '橡皮', en: 'Eraser', key: 'E', hint: '橡皮：拖动擦回底色，[ ] 调大小 · Eraser: drag to paint the ground colour, [ ] to resize' },
-  { id: 'eyedropper', zh: '吸管', en: 'Picker', key: 'I', hint: '吸管：点一下取那里的颜色 · Picker: click to take a colour from the drawing' },
+export const TOOLS: { id: Tool; zh: string; en: string; key: string; hint: string; more?: boolean }[] = [
+  { id: 'brush', zh: '画笔', en: 'Brush', key: 'B', hint: '选一根色线，在经线上画；[ ] 调粗细 · Pick a thread and paint across the warps; [ ] for size' },
+  { id: 'fill', zh: '填充', en: 'Fill', key: 'G', hint: '点一下，用这根线织满高亮的一块 · Click to fill the highlighted area with this thread' },
+  { id: 'eyedropper', zh: '吸管', en: 'Picker', key: 'I', hint: '点一下，拿起那里的色线 · Click to pick up the thread there', more: true },
 ];
 
 const rgb = (p: Uint8Array, i: number) => `rgb(${p[i * 3]},${p[i * 3 + 1]},${p[i * 3 + 2]})`;
@@ -67,22 +66,26 @@ export class DrawPanel {
     this.el = document.createElement('section');
     this.el.className = 'panel draw';
     this.el.innerHTML = `
-      <p class="hint"><span class="zh">画下图样，织机只认色线。</span><span class="en">Draw the pattern. The loom only knows coloured threads.</span></p>
-      <div class="row tools"></div>
-      <div class="row size"><span class="lbl" title="笔刷直径，单位是经线间距（1 = 一格）· brush diameter in warp pitches (1 = one cell). [ ] or ⌥ + scroll">笔刷 size</span><input type="range" min="${BRUSH_MIN}" max="${BRUSH_MAX}" step="1"><output></output></div>
-      <div class="lbl">梭 shuttles</div>
+      <div class="lbl">色线 threads</div>
       <div class="swatches"></div>
-      <details class="rack-wrap"><summary>专家 · 线架 thread rack (≤ ${MAX_PALETTE_SIZE})</summary><div class="rack"></div></details>
-      <div class="row actions">
-        <button data-a="undo" title="⌘Z">↶ 撤销</button><button data-a="redo" title="⇧⌘Z">↷ 重做</button>
+      <div class="row tools main-tools"></div>
+      <div class="row size"><span class="lbl" title="笔刷直径，单位是经线间距（1 = 一格）· brush diameter in warp pitches (1 = one cell). [ ] or ⌥ + scroll">笔刷 size</span><input type="range" min="${BRUSH_MIN}" max="${BRUSH_MAX}" step="1"><output></output></div>
+      <div class="row history">
+        <button data-a="undo" title="撤销 undo · ⌘Z" aria-label="撤销 undo">↶</button><button data-a="redo" title="重做 redo · ⇧⌘Z" aria-label="重做 redo">↷</button>
       </div>
-      <div class="row actions">
-        <button data-a="demo">云纹示范 demo</button><button data-a="blank">空白 blank</button><button data-a="image">导入图片 image…</button>
-      </div>`;
+      <details class="more"><summary>更多 more</summary>
+        <div class="row tools more-tools"></div>
+        <div class="lbl">线架 thread rack (≤ ${MAX_PALETTE_SIZE})</div>
+        <div class="rack"></div>
+        <div class="row actions">
+          <button data-a="demo">云纹示范 demo</button><button data-a="blank">空白 blank</button><button data-a="image">导入图片 image…</button>
+        </div>
+      </details>`;
     host.appendChild(this.el);
 
-    const tools = this.el.querySelector('.tools')!;
+    const mainTools = this.el.querySelector('.main-tools')!, moreTools = this.el.querySelector('.more-tools')!;
     for (const t of TOOLS) {
+      const tools = t.more ? moreTools : mainTools;
       const b = document.createElement('button');
       b.className = 'tool';
       b.innerHTML = `${ICON[t.id]}<span class="zh">${t.zh}</span><span class="en">${t.en}</span>`;
@@ -100,7 +103,7 @@ export class DrawPanel {
       this.sync();
       hooks.onTool();
     };
-    // Give the keyboard back ([ ] and B / G / E / I) once the slider is let go.
+    // Give the keyboard back ([ ] and B / G / I) once the slider is let go.
     range.onchange = () => range.blur();
     this.swatches = this.el.querySelector('.swatches')!;
     this.rack = this.el.querySelector('.rack')!;
@@ -132,6 +135,11 @@ export class DrawPanel {
     return true;
   }
 
+  /** Open 更多 (more). */
+  showMore(): void {
+    this.el.querySelector<HTMLDetailsElement>('details.more')!.open = true;
+  }
+
   setTool(t: Tool): void {
     this.ui.tool = t;
     this.sync();
@@ -146,10 +154,10 @@ export class DrawPanel {
       b.className = 'sw';
       b.style.background = rgb(p, i);
       const name = DEFAULT_THREADS[i] && p.slice(i * 3, i * 3 + 3).join() === hexBytes(DEFAULT_THREADS[i].hex) ? `${DEFAULT_THREADS[i].zh} ${DEFAULT_THREADS[i].en}` : '';
-      b.title = `#${i} ${name}`.trim() + (i === 0 ? ' — ground; the eraser paints this' : '');
+      b.title = `${i === 0 ? '底色 ground · ' : ''}${name || `色线 thread ${i + 1}`}`;
       b.onclick = () => {
         this.ui.color = i;
-        if (this.ui.tool === 'eraser' || this.ui.tool === 'eyedropper') this.ui.tool = 'brush';
+        if (this.ui.tool === 'eyedropper') this.ui.tool = 'brush';
         this.sync();
         this.hooks.onTool();
       };

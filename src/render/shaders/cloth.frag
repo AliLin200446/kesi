@@ -635,23 +635,43 @@ void main() {
 
   vec3 col;
   if (uMode == 2) {
-    // Draft: the drawing as flat thread colours, with the warps showing
-    // through (the canvas is the loom). No sheen, no tonemap.
+    // Draft: the drawing as thread colours with a faint woven hand (below).
+    // No sheen, no tonemap.
     // Page colour around the canvas (#e9e3d6), already sRGB.
     if (!insideCloth(cellF)) { outColor = vec4(0.914, 0.890, 0.839, 1.0); return; }
     ivec2 c = ivec2(cellF);
     uvec4 st = texelFetch(uState, c, 0);
     vec3 thread = texelFetch(uPalette, ivec2(int(st.r), 0), 0).rgb;
     vec2 f = fract(cellF);
-    float warpW = max(0.6, 0.11 * cellPx.x);
-    float line = 1.0 - smoothstep(warpW - 0.5, warpW + 0.5, abs(f.x - 0.5) * cellPx.x);
-    // Below ~4 px per warp the lines would alias: fade to their average.
-    float avg = min(1.0, 2.0 * warpW / max(cellPx.x, 1e-3));
-    float k = mix(avg, line, smoothstep(3.0, 6.0, cellPx.x));
-    col = mix(thread, uWarpColor, 0.30 * k);
-    // Rows read as weft lines when zoomed in.
-    float rowLine = 1.0 - smoothstep(0.0, 1.2, min(f.y, 1.0 - f.y) * cellPx.y);
-    col *= 1.0 - 0.18 * rowLine * smoothstep(6.0, 12.0, cellPx.y);
+    // A faint woven hand, so drawing feels like cloth, not pixels. Kesi is
+    // weft-faced: packed picks cover the warps, which show as soft vertical
+    // ribs. All of it is keyed to (warp, row, pick), so it holds still as
+    // you draw; no lines at cell edges (they read as graph paper).
+    //  - rib: each warp a gentle rounded ridge (fades in from ~3 px a warp);
+    //  - picks: two rounded wefts per row, each with its own slight tone
+    //    (hand-spun, hand-beaten), fading in from ~2 px a pick;
+    //  - row and warp tone differences, visible at any zoom.
+    // Amplitudes are visual choices (a few %), small so colours stay true;
+    // each profile is blended to its own mean when unresolved, so the
+    // brightness does not step with zoom.
+    float pickF = fract(f.y * 2.0);
+    float pickI = floor(f.y * 2.0);
+    // Two picks per row here on purpose (a calm drawing surface); the silk
+    // render uses uPicksPerRow. vis: px per warp and px per pick.
+    float vis = smoothstep(3.0, 7.0, min(cellPx.x, 0.5 * cellPx.y) * 1.6);
+    // Each pick goes over one warp and under the next, the next pick the
+    // other way round: the pick bulges where it crosses over a warp, so the
+    // crests stagger from pick to pick (a brick-like weave, not a grid).
+    float par = mod(float(c.x) + pickI + 2.0 * float(c.y), 2.0);
+    float crest = 0.5 + 0.5 * cos(6.2831853 * (f.x - 0.5 + 0.5 * par));
+    float across = sin(3.14159265 * pickF);                 // rounded weft
+    float shade = (0.86 + 0.08 * across + 0.06 * crest * across) / 0.9300; // mean ≈ 1
+    float tonePick = hash2(uint(c.y) * 2u + uint(pickI), 0x5eedu) - 0.5;
+    float toneRow = hash2(uint(c.y), 0x7a1eu) - 0.5;
+    float toneWarp = hash2(uint(c.x), 0xa11u) - 0.5;
+    col = thread * mix(1.0, shade * (1.0 + 0.03 * tonePick), vis);
+    // Zero-mean tones, faded out below ~1 px a cell so nothing shimmers far out.
+    col *= 1.0 + 0.035 * toneRow * smoothstep(0.75, 1.5, cellPx.y) + 0.015 * toneWarp * smoothstep(0.75, 1.5, cellPx.x);
     col = hilite(col, c, f, cellPx);
     outColor = vec4(toSrgb(col), 1.0);
     return;
