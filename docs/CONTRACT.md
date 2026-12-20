@@ -1,4 +1,4 @@
-# KESI 数据契约 · 2.1.0
+# KESI 数据契约 · 2.2.0
 
 这份文件规定织造层（`src/weave/`）和渲染层、交互层、界面层（`render/`、`interact/`、`ui/`）之间交换的数据格式。目前是单 agent 模式（AGENTS.md）：改动不用等 ACK，但每次都要在下面的 CHANGELOG 里记一行，并写清理由。
 
@@ -11,6 +11,7 @@
 | 2026-12-18 | **2.0.0** | 定稿：① 格子状态从 `woven` 0/1 改成枚举 未织 / 已引纬 / 已压实；② 新增织造顺序 `order` 和调度 `Schedule`，织造顺序不再等于行号；③ 边界处理「留缝 / 搭梭」改成按边界指定；④ 统计口径按 SPEC §6.6；⑤ 新增事件 `wait-below`；⑥ 勾线颜色按 Lab L 计算，不再写死 0 号；⑦ 戗新增 `fallback` 输出 | 依据 Ali 的决定和 REGION-SCHEDULING 设计。⑥ 和 ⑦ 来自 Phase 4 的 review |
 | 2026-12-18 | 2.0.1 | ① 代码层面的准绳改为 `src/contracts/`，这份文档只作说明；② 调度在「同一梭子段接着织」之后加「同色优先」；③ slitMinRun 范围 1–3；④ 新增 `previewTechnique` 的实现约定：已实现的规则跑真规则，其余返回占位 | Ali 对 C1–C11 的决定；分区推进设计已确认 |
 | 2026-12-18 | 2.0.2 | ① `src/contracts/index.ts` 建立，类型与本文档逐项对齐；② 色区编号按首格扫描序（row 0 起、从左到右），边界按 (a, b) 排序编号；③ `previewTechnique` 改为接收九宫格卡片 `GridTechnique` 和两色 `[a, b]`，返回 `PreviewResult`（只含格子，不含整套 BuildResult），默认 24×11；④ 新增 `buildFromDrawing` 的 `pending` 输出与 `remapAssignments` | ③ 九宫格只需要格子图，跑整套 plan 浪费且预览格太高放不下；②④ 画稿改动后要让技法跟着色区走（Phase 2 实现时发现） |
+| 2026-12-19 | 2.2.0 | ① §6 Schedule 已实现（`src/weave/schedule.ts`）：`buildSchedule` 返回 CONTRACT 的 Schedule 字段，另加 `runs`、每步的 `why` / `how`（为什么换梭、怎么选的下一步）、`blockedBy`、`stepRow/stepWarp/stepColor/stepRun`、CSR `cellStart/cells`、`events`；② H4 的「同一条戗带」落地为：同一行里，相邻两段之间的缝两侧任一格是戗格（TechLayer R = 2），这两段就是同一步组；③ 梭子段按 §4.3 实现（`src/weave/runs.ts`）；④ 动画时 cellState 由 CPU 按 order 和 k 改写主纹理 A 通道（§5.1 允许的两种做法之一），§5.3 的 R32UI 纹理暂不创建；⑤ 事件目前发 run-start、run-end、wait-below、join、slit-long，以及每个色区第一次出现的 qiang / outline / guan-step；turn-slit 太多，不发 | ①③ 第 4 阶段实现调度；② 原文「戗带范围」没有可计算的定义，用戗齿造成的边界是最小的可计算版本；④ 少一张纹理，远景和近景读同一个 A 通道，结果一致 |
 | 2026-12-19 | 2.1.0 | ① `WeaveState.woven` 改为 `cellState`（0 未织 / 1 已引纬 / 2 已压实），主纹理 A 通道写 cellState；② 缝一律按物理缝标记（一行就算），`slitMinRun` 只过滤计数；渲染器删去「闭合边界」分支，只有搭梭会闭合；③ §9 戗参数改为由每条边界的 `bandWidth`、`tooth` 两个用户参数推出（见 §9 新表），`params` 只放专家参数；④ 戗齿和勾线格记录所属边界（owner），齿尖、勾线造成的缝按该边界的留缝 / 搭梭处理；⑤ `buildFromDrawing` 新增 `techKind`（TechLayer R 码）和 `counts`（SPEC §6.6 口径） | ③ SPEC §5.2 要求每格只露一到两个工艺参数（带宽、齿长）；新映射在默认值下与旧表的默认值一致（长短戗 长 6 短 3；凤尾戗 6–30）。木梳戗齿长由 4 改为齿长 3。①②④ 是第 3 阶段的规则实现。审查后补：齿按目标段共享（不再抹掉窄色区）；木梳戗齿长不受带宽限制；远景与 flat 模式也读 cellState |
 
 约定：
@@ -237,7 +238,7 @@ TechLayer：
 - 值 = `schedule.order[cell]`，也就是这一格所在步组的步号。
 - 渲染器拿当前步号 k 和它比较，判断这一格是未织、正在织还是已经织好。
 
-## 6. 调度 Schedule（设计见 REGION-SCHEDULING；第 4 阶段实现）
+## 6. 调度 Schedule（设计见 REGION-SCHEDULING；第 4 阶段已实现，`src/weave/schedule.ts`）
 
 ```ts
 interface Schedule {
@@ -251,6 +252,8 @@ interface Schedule {
 ```
 - 硬规则 H1–H4 必须满足，会写成测试。软规则 S1、S2 尽量满足。
 - 结果是确定的。`mode: 'rows'` 时，order 和 v1 的逐行顺序完全一致。
+- 实现另外返回（`ScheduleResult`）：`runs`；每步 `why`（0 开始、1 同梭续织、2 梭子段织完、3 高差上限、4 窄沟、5 等下方、6 逐行）和 `how`（0 续织、1 同色优先、2 最低最左、3 兜底）；`blockedBy`（等下方时挡路的色区）；`stepRow/stepWarp/stepColor/stepRun`；CSR `cellStart/cells`（第 k 步的格子）；`events`。
+- 选项：`mode`、`riseMax`、`pocketMinW`、`pocketMaxD`、`sameColour`（默认开，REGION-SCHEDULING §8.2）、`slitMinRun`。
 
 ## 7. 决策事件 WeaveEvent
 

@@ -1,9 +1,10 @@
-import vert from './shaders/fullscreen.vert?raw';
+import vert from './shaders/cloth.vert?raw';
 import clothFrag from './shaders/cloth.frag?raw';
 import { program, texture, uniforms } from './gl';
 import type { WeaveState } from '../weave/state';
 import type { RGBAImage } from '../weave/resample';
 import type { Camera } from '../interact/camera';
+import { orbitFrame, type Orbit, type Surface } from '../interact/orbit';
 import { srgbToLinear } from '../weave/color';
 
 export interface ViewOptions {
@@ -32,8 +33,16 @@ export interface SilkParams {
   slitWidth: number; // warp pitches
   backlight: number; // 0 front-lit .. 1 held against the light
   backIntensity: number;
-  flipTheta: number; // radians: 0 face, PI back
 }
+
+/** 3D view of the weave stage: orbit camera and the cloth's bend. */
+export interface View3D {
+  orbit: Orbit;
+  surface: Surface;
+}
+
+/** Mesh resolution (quads per side): enough for a smooth bend. */
+const MESH_N = 96;
 
 /** Size of the far-field unit target (2 warps × 2 picks). */
 const FAR_SIZE = 128;
@@ -78,6 +87,27 @@ export class Renderer {
       if (this.u[name]) gl.uniform1i(this.u[name], unit);
     });
     this.vao = gl.createVertexArray()!;
+    gl.bindVertexArray(this.vao);
+    const uv = new Float32Array((MESH_N + 1) * (MESH_N + 1) * 2);
+    for (let j = 0, k = 0; j <= MESH_N; j++)
+      for (let i = 0; i <= MESH_N; i++) {
+        uv[k++] = i / MESH_N;
+        uv[k++] = j / MESH_N;
+      }
+    const idx = new Uint16Array(MESH_N * MESH_N * 6);
+    for (let j = 0, k = 0; j < MESH_N; j++)
+      for (let i = 0; i < MESH_N; i++) {
+        const a = j * (MESH_N + 1) + i, b = a + 1, c = a + MESH_N + 1, d = c + 1;
+        idx.set([a, b, d, a, d, c], k); // counter-clockwise seen from +z: the face
+        k += 6;
+      }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
     gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT); // creation binds; keep it off sampled units
     this.stateTex = texture(gl, gl.NEAREST);
     this.paletteTex = texture(gl, gl.NEAREST);
@@ -149,9 +179,6 @@ export class Renderer {
   private setCommon(silk: SilkParams): void {
     const gl = this.gl;
     const u = this.u;
-    const az = (silk.lightAzimuth * Math.PI) / 180;
-    const el = (silk.lightElevation * Math.PI) / 180;
-    gl.uniform3f(u.uLightDir, Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el));
     const li = silk.lightIntensity;
     gl.uniform3f(u.uLightColor, li, li * 0.97, li * 0.92);
     gl.uniform1f(u.uAmbient, silk.ambient);
@@ -169,18 +196,56 @@ export class Renderer {
     gl.uniform1f(u.uBacklight, silk.backlight);
     const bi = silk.backIntensity;
     gl.uniform3f(u.uBackColor, bi, bi * 0.93, bi * 0.8);
-    gl.uniform1f(u.uFlipTheta, silk.flipTheta);
     gl.uniform1i(u.uMode, silk.mode === 'silk' ? 1 : silk.mode === 'draft' ? 2 : 0);
     gl.uniform1f(u.uCellAspect, this.cellAspect);
     gl.uniform1f(u.uFarDecode, this.farDecode);
   }
 
-  render(cam: Camera, view: ViewOptions, silk: SilkParams): void {
+  render(cam: Camera, view: ViewOptions, silk: SilkParams, v3?: View3D, clear: [number, number, number] = [0.0155, 0.0155, 0.018]): void {
     const gl = this.gl;
     const u = this.u;
     gl.useProgram(this.prog);
     gl.bindVertexArray(this.vao);
     this.setCommon(silk);
+    const { width, height } = this.canvas;
+
+    // Light is set relative to the viewer (azimuth / elevation in the view),
+    // as in the 2D stages, so turning the cloth over keeps it lit from the
+    // front; the backlight toggle puts the light behind.
+    const az = (silk.lightAzimuth * Math.PI) / 180;
+    const el = (silk.lightElevation * Math.PI) / 180;
+    const Lc: [number, number, number] = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
+    const W = this.grid[0], H = this.grid[1] * this.cellAspect;
+    let viewProj: Float32Array, Lw: number[], farV: number[], eye: number[];
+    if (v3) {
+      const fr = orbitFrame(v3.orbit, width / height);
+      viewProj = fr.viewProj;
+      Lw = [0, 1, 2].map((i) => fr.right[i] * Lc[0] + fr.up[i] * Lc[1] + fr.back[i] * Lc[2]);
+      eye = fr.eye;
+      const side = fr.back[2] >= 0 ? 1 : -1;
+      farV = [fr.back[0], fr.back[1], Math.max(0.05, fr.back[2] * side)];
+      gl.uniform3f(u.uFarL, Lw[0], Lw[1], Lw[2] * side);
+      gl.uniform1f(u.uBend, v3.surface.bend);
+      gl.uniform1f(u.uWave, v3.surface.wave);
+      gl.uniform1i(u.uOrtho, 0);
+    } else {
+      // 2D: orthographic, same mapping as the 2D camera (centre, px per warp).
+      const sx = (2 * cam.scale) / width, sy = (2 * cam.scale) / height;
+      viewProj = new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, -1e-3, 0, sx * (W / 2 - cam.cx), sy * (H / 2 - cam.cy), 0, 1]);
+      Lw = Lc;
+      eye = [0, 0, 1e6];
+      farV = [0, 0, 1];
+      gl.uniform3f(u.uFarL, Lc[0], Lc[1], Lc[2]);
+      gl.uniform1f(u.uBend, 0);
+      gl.uniform1f(u.uWave, 0);
+      gl.uniform1i(u.uOrtho, 1);
+    }
+    const fl = Math.hypot(farV[0], farV[1], farV[2]);
+    gl.uniform3f(u.uFarV, farV[0] / fl, farV[1] / fl, farV[2] / fl);
+    gl.uniform3f(u.uLightDir, Lw[0], Lw[1], Lw[2]);
+    gl.uniform3f(u.uCamPos, eye[0], eye[1], eye[2]);
+    gl.uniformMatrix4fv(u.uViewProj, false, viewProj);
+    gl.uniform2f(u.uGrid, this.grid[0], this.grid[1]);
 
     // Bind every sampler's texture before ANY draw. Uploads and texture
     // creation leave arbitrary textures on whatever unit was active, and a
@@ -202,6 +267,7 @@ export class Renderer {
     // Pass 1: far-field response of one periodic unit, then mip-average it.
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.farFbo);
     gl.viewport(0, 0, FAR_SIZE, FAR_SIZE);
+    gl.disable(gl.DEPTH_TEST);
     gl.uniform1i(u.uPass, 1);
     gl.uniform2f(u.uViewport, FAR_SIZE, FAR_SIZE);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -213,23 +279,24 @@ export class Renderer {
     }
     gl.bindTexture(gl.TEXTURE_2D, null);
 
-    // Pass 0: the screen.
-    const { width, height } = this.canvas;
+    // Pass 0: the cloth mesh.
     gl.viewport(0, 0, width, height);
+    gl.clearColor(clear[0], clear[1], clear[2], 1);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
     texOf.uFarA = this.farA;
     texOf.uFarB = this.farB;
     bindAll();
 
     gl.uniform1i(u.uPass, 0);
     gl.uniform1f(u.uFarLod, Math.log2(FAR_SIZE));
-    gl.uniform2f(u.uGrid, this.grid[0], this.grid[1]);
-    gl.uniform2f(u.uCenter, cam.cx, cam.cy);
-    gl.uniform1f(u.uScale, cam.scale);
     gl.uniform2f(u.uViewport, width, height);
     gl.uniform1f(u.uShowGrid, view.showGrid ? 1 : 0);
     gl.uniform1f(u.uShowSlits, view.showSlits ? 1 : 0);
     gl.uniform1f(u.uSourceMix, view.sourceMix);
     gl.uniform1i(u.uHoverRow, view.hoverRow);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.drawElements(gl.TRIANGLES, MESH_N * MESH_N * 6, gl.UNSIGNED_SHORT, 0);
+    gl.disable(gl.DEPTH_TEST);
   }
 }

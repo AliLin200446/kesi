@@ -11,6 +11,11 @@
 // Geometry is a height field built from those rules; normals are analytic;
 // sheen is a two-lobe Kajiya-Kay model along the local fibre direction.
 //
+// 3D (SPEC §8.1): cloth.vert lays a mesh on the bent cloth surface; this
+// shader works in cloth coordinates (vCell) and shades in the local frame
+// (T along the weft, B along the warp, N out of the visible face), so the
+// thread model is the same flat model as before, lit and viewed per pixel.
+//
 // Output is linear in the thread colour:  radiance = thread * A + B.
 // uPass 1 renders A and B over one periodic unit (2 warps x 2 picks) into a
 // small target that is mip-averaged to give the far-field (sub-pixel)
@@ -30,13 +35,15 @@ uniform int uPass;           // 0 = screen, 1 = far-field unit
 uniform int uMode;           // 0 = flat cells, 1 = silk, 2 = draft (drawing on the warps)
 uniform vec2 uGrid;          // (warps, rows)
 uniform float uCellAspect;   // cell height / cell width
-uniform vec2 uCenter;        // view centre, warp-pitch units
-uniform float uScale;        // device px per warp pitch
-uniform vec2 uViewport;      // device px
+uniform vec2 uViewport;      // device px (pass 1)
+uniform vec3 uCamPos;        // world
+uniform int uOrtho;          // 1 = 2D stages: orthographic, viewer along +z
+uniform vec3 uFarL;          // pass 1: light and view in the local frame at the cloth centre
+uniform vec3 uFarV;
 uniform float uFarLod;
 uniform float uFarDecode;
 
-uniform vec3 uLightDir;      // towards the light; z towards the viewer
+uniform vec3 uLightDir;      // towards the light, world
 uniform vec3 uLightColor;
 uniform float uAmbient;
 uniform float uSheen;
@@ -53,12 +60,17 @@ uniform float uTwist;        // fibre angle against the weft axis (slope)
 uniform float uDyeJitter;
 uniform vec3 uWarpColor;     // linear
 uniform float uSlitWidth;    // open slit gap, warp pitches
-uniform float uFlipTheta;    // 0 = face, PI = back; in between: turning
 
 uniform float uShowGrid;
 uniform float uShowSlits;
 uniform float uSourceMix;
 uniform int uHoverRow;
+
+in vec2 vCell;
+in vec3 vPos;
+in vec3 vT;
+in vec3 vB;
+in vec3 vN;
 
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outB;
@@ -80,6 +92,12 @@ const int GAP_CLOSED = 0;  // closed by a join (搭梭): the two colours share a
 const int GAP_SLIT = 1;    // open slit
 const int GAP_OPEN = 2;    // selvedge / unwoven: nothing but warp
 const int GAP_SEAM = 3;    // between two picks
+
+// Per pixel: light and view in the local frame, which face is seen, px per warp.
+vec3 gL = vec3(0.0, 0.0, 1.0);
+vec3 gV = vec3(0.0, 0.0, 1.0);
+bool gBack = false;
+float gPx = 1.0;
 
 // ---------- utilities ----------
 uint pcg(uint v) {
@@ -112,7 +130,7 @@ vec3 rotY(vec3 v, float a) {
   return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
 }
 
-bool backSide() { return uFlipTheta > 0.5 * PI; }
+bool backSide() { return gBack; }
 
 // ---------- state ----------
 bool insideCloth(vec2 cellF) {
@@ -171,6 +189,7 @@ int turnLeft(int k, int ppr) {
 // pick height, so the warp shows between picks. Visual choice, not measured.
 const uint CELL_LAID = 1u;
 const float LAID_FILL = 0.55;
+const float UNDER_SHOW_BEATEN = 0.18;  // P0-01, see silk()
 float gFill = 1.0;   // set per sample in sampleCloth
 
 // ---------- silk ----------
@@ -189,13 +208,10 @@ Shade gapShade(int kind) {
   return o;
 }
 
-// Bring a cloth-space vector into view space: mirror for the back, then
-// rotate by the turning angle.
-vec3 toView(vec3 v) {
-  bool back = backSide();
-  if (back) v.x = -v.x;
-  return rotY(v, back ? uFlipTheta - PI : uFlipTheta);
-}
+// Shading happens in the local frame (gL, gV are expressed in it), so
+// cloth-space vectors need no change. On the back the frame's N points out of
+// the back face, which mirrors it: that is the old "mirror for the back".
+vec3 toView(vec3 v) { return v; }
 
 // Shading of one pick at a point. `detail` (0..1) fades filaments out when
 // one is under ~2 px.
@@ -287,13 +303,39 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
   float rwz = pk.weft ? 0.24 * rz : 0.5 * rz;
   float hWarp = wq > 0.0 ? rwz * sqrt(wq) : -1.0;
 
-  vec3 L = uLightDir;
-  vec3 V = vec3(0.0, 0.0, 1.0);
+  vec3 L = gL;
+  vec3 V = gV;
   vec3 H = normalize(L + V);
   float front = 1.0 - 0.85 * uBacklight;
   Shade o;
 
-  if (hWeft >= hWarp && hWeft > 0.0) {
+  // P0-01 (VIDEO-ANALYSIS): plain weave means this pick passes UNDER every
+  // other warp. There the warp really is in front of the weft: occlusion
+  // swaps, not just the height. How much of that warp shows depends on how
+  // hard the weft is beaten: the neighbouring picks (which go over this warp)
+  // close over it. Laid: the warp shows across the whole pick; beaten: a
+  // short stretch. UNDER_SHOW_BEATEN is a visual choice (TODO: verify).
+  float wn = floor(s + 0.5);
+  bool under = mod(wn + pick + 1.0 + flip, 2.0) > 0.5;
+  float loose = clamp((1.0 - gFill) / (1.0 - LAID_FILL), 0.0, 1.0);
+  float showY = 0.5 * pickH * mix(UNDER_SHOW_BEATEN, 1.0, loose);
+  // The visible stretch is a lens: the neighbouring picks bulge over the
+  // warp, so it narrows towards its ends and darkens where it dives under.
+  float ey = abs(y) / max(showY, 1e-4);
+  float lens = sqrt(max(1.0 - ey * ey, 0.0));
+  // Beaten, the neighbouring weft also wraps the warp's sides: narrower.
+  bool warpOver = inWeft && under && abs(ds) < WARP_R * mix(0.55, 1.0, loose) * lens && ey < 1.0;
+
+  if (warpOver) {
+    float rwo = 0.5 * rz;
+    float dHdx = -rwo * (ds / (WARP_R * WARP_R)) / max(sqrt(wq), 0.12);
+    float dHdy = rwo * (y / max(showY * showY, 1e-4)) * (-1.0) / max(lens, 0.15);
+    vec3 N = toView(normalize(vec3(-dHdx, -dHdy * 0.35, 1.0)));
+    float ao = mix(0.55, 0.85, loose) * mix(0.35, 1.0, lens);
+    o.A = vec3(0.0);
+    o.B = front * uWarpColor * uLightColor * ao * (uAmbient + max(dot(N, L), 0.0))
+        + uBacklight * 0.18 * (1.0 - 0.6 * sqrt(wq)) * uWarpColor * uBackColor;
+  } else if (hWeft >= hWarp && hWeft > 0.0) {
     vec3 N = normalize(vec3(-grad, 1.0));
     float tw = atan(uTwist);
     vec2 tt = vec2(t2.x * cos(tw) - t2.y * sin(tw), t2.x * sin(tw) + t2.y * cos(tw));
@@ -346,8 +388,8 @@ vec3 tails(vec2 cellF, ivec2 c, uvec4 st, float xTip, vec3 thread, vec3 col, flo
   if (!starts && !ends) return col;
   float pickH = uCellAspect / uPicksPerRow;
   vec2 P = vec2(fract(cellF.x), fract(cellF.y) * uCellAspect);
-  vec3 L = uLightDir;
-  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+  vec3 L = gL;
+  vec3 H = normalize(L + gV);
   for (int e = 0; e < 2; e++) {
     if ((e == 0 && !starts) || (e == 1 && !ends)) continue;
     // Start: first pick; end: last pick.
@@ -366,7 +408,7 @@ vec3 tails(vec2 cellF, ivec2 c, uvec4 st, float xTip, vec3 thread, vec3 col, flo
       float dist = abs(dot(rel, nrm) - bend);
       if (dot(rel, d) < 0.0 || dot(rel, d) > len) continue;
       float w = 0.028 + 0.012 * h4;
-      float aa = 1.0 / uScale;              // one pixel, warp units
+      float aa = 1.0 / gPx;                 // one pixel, warp units
       float cover = (1.0 - smoothstep(w - aa, w + aa, dist)) * detail;
       if (cover <= 0.0) continue;
       float across = clamp(dist / w, 0.0, 1.0) * sign(dot(rel, nrm) - bend);
@@ -472,7 +514,7 @@ vec3 farCloth(vec2 cellF, vec2 footprint, bool filtered) {
   vec3 slitRad = gapShade(GAP_SLIT).B;
   // Bare warp seen from afar: round warps cover 2·WARP_R of each pitch, open
   // gap between them. A rough average of the near-field warp shading.
-  vec3 warpRad = uWarpColor * (uLightColor * (uAmbient + 0.6 * max(uLightDir.z, 0.0)) + uBacklight * 0.12 * uBackColor);
+  vec3 warpRad = uWarpColor * (uLightColor * (uAmbient + 0.6 * max(gL.z, 0.0)) + uBacklight * 0.12 * uBackColor);
   vec3 bare = mix(gapShade(GAP_OPEN).B, warpRad, 2.0 * WARP_R);
   int n = filtered ? 4 : 1;
   vec3 acc = vec3(0.0);
@@ -524,26 +566,30 @@ void main() {
     // One periodic unit: 2 warps x 2 picks, filaments fully resolved.
     vec2 t = gl_FragCoord.xy / uViewport;
     vec2 cellF = vec2(t.x * 2.0, t.y * 2.0 / uPicksPerRow);
+    gL = uFarL;
+    gV = uFarV;
     Shade sh = silk(cellF, continuing(true), 1.0);
     outColor = vec4(sh.A / uFarDecode, 1.0);
     outB = vec4(sh.B / uFarDecode, 1.0);
     return;
   }
 
-  vec2 p = (gl_FragCoord.xy - 0.5 * uViewport) / uScale + uCenter;
-  // Turning over: squash about the cloth's centre line, mirror on the back.
-  float squash = abs(cos(uFlipTheta));
-  float cx = 0.5 * uGrid.x;
-  if (squash < 0.999) {
-    if (abs(p.x - cx) > squash * cx) { outColor = vec4(toSrgb(BG), 1.0); return; }
-    p.x = cx + (p.x - cx) / max(squash, 1e-3);
-  }
-  if (backSide()) p.x = 2.0 * cx - p.x;
-
-  vec2 cellF = vec2(p.x, p.y / uCellAspect);
-  vec2 cellPx = vec2(uScale * squash, uScale * uCellAspect);
+  vec2 cellF = vCell;
+  // Pixel footprint in cells, per axis (the cloth may be seen at an angle).
+  vec2 dx = dFdx(cellF), dy = dFdy(cellF);
+  vec2 footprint = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), vec2(1e-4));
+  vec2 cellPx = 1.0 / footprint;
   float pickPx = cellPx.y / uPicksPerRow;
-  vec2 footprint = 1.0 / max(cellPx, vec2(1e-3));
+  gPx = cellPx.x;
+
+  // Local frame: T along the weft, B along the warp, N out of the face seen.
+  gBack = !gl_FrontFacing;
+  vec3 Tw = normalize(vT), Bw = normalize(vB), Nw = normalize(vN);
+  vec3 Ns = gBack ? -Nw : Nw;
+  vec3 Vw = uOrtho == 1 ? vec3(0.0, 0.0, 1.0) : normalize(uCamPos - vPos);
+  gV = vec3(dot(Vw, Tw), dot(Vw, Bw), max(dot(Vw, Ns), 0.02));
+  gV = normalize(gV);
+  gL = vec3(dot(uLightDir, Tw), dot(uLightDir, Bw), dot(uLightDir, Ns));
 
   vec3 col;
   if (uMode == 2) {

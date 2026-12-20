@@ -6,6 +6,9 @@
 import GUI from 'lil-gui';
 import type { Assignments, BoundaryTechnique, Drawing, Regions, RegionTechnique } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
+import { attachOrbitControls, fitOrbit, orbitPick, type Orbit, type Surface } from './interact/orbit';
+import { buildSchedule, type ScheduleResult } from './weave/schedule';
+import { renderSchedule, renderStepCaption } from './ui/schedule-hud';
 import { attachImageDrop, pickImage } from './interact/image-input';
 import { Renderer, type SilkParams, type ViewOptions } from './render/renderer';
 import { DrawPanel, type DrawUI } from './ui/draw-panel';
@@ -16,6 +19,9 @@ import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild
 import { packStateTexture } from './weave/build';
 import {
   GUAN_LEVELS_DEFAULT,
+  POCKET_MAX_D_DEFAULT,
+  POCKET_MIN_W_DEFAULT,
+  RISE_MAX_DEFAULT,
   GUAN_STEP_WIDTH_DEFAULT,
   JIE_BAND_WIDTH_DEFAULT,
   JOIN_INTERVAL_DEFAULT,
@@ -50,6 +56,10 @@ const expert = {
   joinMinLength: 0, // 0 = join every slit; > 0 = only slits at least this many rows long (CONTRACT §3.3)
   outlineWidth: OUTLINE_WIDTH_DEFAULT as 1 | 2, // for newly applied outlines
   guanStep: GUAN_STEP_WIDTH_DEFAULT, // 掼 warp pitches per level, all 掼 regions (expert, C2)
+  riseMax: RISE_MAX_DEFAULT, // scheduling tolerances (REGION-SCHEDULING §3, TODO: verify)
+  pocketMinW: POCKET_MIN_W_DEFAULT,
+  pocketMaxD: POCKET_MAX_D_DEFAULT,
+  sameColour: true, // REGION-SCHEDULING §8.2, confirmed by Ali
   warps: 240,
   rows: 150,
   imageColours: MAX_PALETTE_SIZE,
@@ -83,13 +93,22 @@ const silk: SilkParams = {
   slitWidth: SLIT_WIDTH_DEFAULT,
   backlight: 0,
   backIntensity: 2.2,
-  flipTheta: 0,
 };
 const toggles = { backlit: false, flipped: false };
 const anim = { autoRotate: false, rotateSpeed: 12 };
 const draw: DrawUI = { tool: 'brush', brush: 2, color: 1 };
 
 const cam: Camera = { cx: 0, cy: 0, scale: 1 };
+// Weave stage: 3D orbit over a gently bent cloth (SPEC §8.1).
+const orbit: Orbit = { yaw: 0, pitch: 0, dist: 100, tx: 0, ty: 0, tz: 0, fov: 0.5 };
+const shape = { bend: 0.22, wave: 0.35 };
+const surface = (): Surface => ({ width: drawing.warps, height: drawing.rows * drawing.cellAspect, bend: shape.bend, wave: shape.wave });
+const fitOrbitNow = (): Orbit => {
+  const d = window.devicePixelRatio || 1;
+  const narrow = canvas.clientWidth < 760;
+  return fitOrbit(surface(), canvas.width, canvas.height, narrow ? 0 : 290 * d, narrow ? 0 : 230 * d);
+};
+let flipYaw: number | null = null; // target yaw while turning over
 let dirty = true;
 
 // ---- Undo: whole-drawing snapshots (cells are small: ≤ 480×300 bytes) ----
@@ -157,9 +176,9 @@ function rebuild(refit: boolean): boolean {
     return false;
   }
   build = b;
-  if (progressRow >= 0) progressRow = Math.min(progressRow, b.state.rows - 1);
+  schedule = null;
+  if (stage === 'weave') ensureSchedule();
   uploadWithProgress();
-  if (progressRow >= 0) progressOut.textContent = `${progressRow} / ${b.state.rows}`;
   renderer.uploadSource(drawingImage(drawing));
   renderStats(b, expert.slitMinRun);
   uploadHilite();
@@ -167,7 +186,8 @@ function rebuild(refit: boolean): boolean {
   if (refit) Object.assign(cam, fit());
   dirty = true;
   (window as unknown as { kesi: unknown }).kesi = {
-    build, drawing, regions, assignments, cam, view, silk, anim, toggles, expert, renderer,
+    build, drawing, regions, assignments, cam, view, silk, anim, toggles, expert, renderer, orbit, shape, weaving,
+    schedule: () => schedule,
     rebuild, setStage, useImage, select: (s: Selection) => { selection = s; uploadHilite(); updateGrid(); dirty = true; },
     applyCard: (key: string) => onCard(CARDS.find((c) => c.key === key)!), markDirty: () => (dirty = true),
   };
@@ -229,7 +249,12 @@ function replaceDrawing(d: Drawing, name: string): void {
 // ---- Hit testing ----
 function cellAt(e: PointerEvent | MouseEvent): { w: number; r: number; fx: number; fy: number } | null {
   const dpr = window.devicePixelRatio || 1;
-  const [x, y] = screenToCloth(cam, e.offsetX * dpr, e.offsetY * dpr, canvas.width, canvas.height);
+  let x: number, y: number;
+  if (stage === 'weave') {
+    const hit = orbitPick(orbit, surface(), e.offsetX * dpr, e.offsetY * dpr, canvas.width, canvas.height);
+    if (!hit) return null;
+    [x, y] = hit;
+  } else [x, y] = screenToCloth(cam, e.offsetX * dpr, e.offsetY * dpr, canvas.width, canvas.height);
   const yr = y / drawing.cellAspect;
   const w = Math.floor(x);
   const r = Math.floor(yr);
@@ -464,36 +489,142 @@ weavePanel.innerHTML = `
     <button data-t="slits">标缝 mark slits</button>
     <button data-t="rotate">转光 rotate light</button>
   </div>
-  <p class="note slit-note"><span class="zh">缝：同一行里两色在相邻经线上各自折返，留下的小孔。台阶边界拆成一串短缝，像虚线。戗把一条长缝打碎成许多短缝（dithering：一条硬边 → 许多小孔）。</span><br><span class="en">A slit is where two colours turn back on neighbouring warps in one row. Stepped edges become dotted lines of short slits; 戗 breaks one long slit into many short ones (dithering: one hard edge → many small holes).</span></p>
-  <div class="lbl">织造进度 progress <span class="en">(逐行预览；分区推进在第 4 阶段 · row by row for now; region order comes in phase 4)</span></div>
-  <div class="row size"><input type="range" min="0" max="1000" step="1" value="1000" class="progress"><output class="progress-out">成品</output></div>`;
+  <details class="slit-more"><summary>缝与 dithering · slits</summary>  <p class="note slit-note"><span class="zh">缝：同一行里两色在相邻经线上各自折返，留下的小孔。台阶边界拆成一串短缝，像虚线。戗把一条长缝打碎成许多短缝（dithering：一条硬边 → 许多小孔）。</span><br><span class="en">A slit is where two colours turn back on neighbouring warps in one row. Stepped edges become dotted lines of short slits; 戗 breaks one long slit into many short ones (dithering: one hard edge → many small holes).</span></p></details>
+  <div class="lbl">织造 weaving</div>
+  <div class="row play">
+    <button class="playbtn">▶ 织 weave</button>
+    <button class="mode on" data-mode="regions">分区 regions</button>
+    <button class="mode" data-mode="rows">逐行 rows</button>
+  </div>
+  <div class="row size"><input type="range" min="0" max="1000" step="1" value="1000" class="progress"><output class="progress-out">成品</output></div>
+  <div class="row size"><span class="lbl">速度 speed</span><input type="range" min="0" max="1000" step="1" value="500" class="speed"><output class="speed-out"></output></div>
+  <p class="caption"></p>
+  <div class="regionbars"></div>
+  <p class="note mode-note"></p>`;
 left.appendChild(weavePanel);
 const weaveBtns = [...weavePanel.querySelectorAll<HTMLButtonElement>('[data-t]')];
-// Progress preview (row order until the region scheduler lands in phase 4):
-// rows below the fell are BEATEN, the fell row is LAID, rows above UNWOVEN.
+// ---- Weaving (分区推进, REGION-SCHEDULING) ----
+// The schedule gives every cell a step; at step k cells of earlier steps are
+// beaten, step k is laid, later steps are unwoven (CONTRACT §5.1). The A
+// channel of the state texture is rewritten for the cells whose state changed.
 const progressEl = weavePanel.querySelector<HTMLInputElement>('.progress')!;
 const progressOut = weavePanel.querySelector<HTMLOutputElement>('.progress-out')!;
-let progressRow = -1; // -1 = finished cloth
+const speedEl = weavePanel.querySelector<HTMLInputElement>('.speed')!;
+const speedOut = weavePanel.querySelector<HTMLOutputElement>('.speed-out')!;
+const playBtn = weavePanel.querySelector<HTMLButtonElement>('.playbtn')!;
+const captionEl = weavePanel.querySelector<HTMLParagraphElement>('.caption')!;
+const barsEl = weavePanel.querySelector<HTMLDivElement>('.regionbars')!;
+const modeNote = weavePanel.querySelector<HTMLParagraphElement>('.mode-note')!;
+const modeBtns = [...weavePanel.querySelectorAll<HTMLButtonElement>('.mode')];
+let schedule: ScheduleResult | null = null;
+/** k: current step (fractional while playing); null = finished cloth (all beaten). */
+const weaving = { k: null as number | null, playing: false, mode: 'regions' as 'regions' | 'rows', stepsPerSec: 40 };
+let packed: Uint8Array | null = null;
+let shownK = -2; // integer step the texture shows; -1 = finished
+
+function ensureSchedule(): ScheduleResult | null {
+  if (schedule || !build) return schedule;
+  const s = build.state;
+  schedule = buildSchedule(
+    { warps: s.warps, rows: s.rows, color: s.color, segments: s.segments, join: build.join, techKind: build.techKind, slit: build.slit, regionId: build.regions.regionId },
+    { mode: weaving.mode, riseMax: expert.riseMax, pocketMinW: expert.pocketMinW, pocketMaxD: expert.pocketMaxD, sameColour: expert.sameColour, slitMinRun: expert.slitMinRun },
+  );
+  if (weaving.k !== null) weaving.k = Math.min(weaving.k, schedule.stepCount);
+  return schedule;
+}
+
 function uploadWithProgress(): void {
   if (!build) return;
   const s = build.state;
-  const packed = packStateTexture(s);
-  if (progressRow >= 0) {
+  packed = packStateTexture(s);
+  shownK = -2;
+  applyProgress(true);
+}
+
+/** Write cell states for the current step into the texture (only what changed, unless `full`). */
+function applyProgress(full = false): void {
+  if (!build || !packed) return;
+  const s = build.state;
+  const sch = weaving.k === null ? null : ensureSchedule();
+  const k = sch && weaving.k !== null && weaving.k < sch.stepCount ? Math.floor(weaving.k) : -1;
+  if (!full && k === shownK) return;
+  if (k < 0) {
+    if (shownK !== -1 || full) for (let i = 0; i < s.warps * s.rows; i++) packed[i * 4 + 3] = s.cellState[i];
+  } else if (full || shownK < 0) {
     for (let i = 0; i < s.warps * s.rows; i++) {
-      const r = Math.floor(i / s.warps);
-      packed[i * 4 + 3] = r < progressRow ? CELL_BEATEN : r === progressRow ? CELL_LAID : CELL_UNWOVEN;
+      const o = sch!.order[i];
+      packed[i * 4 + 3] = o < k ? CELL_BEATEN : o === k ? CELL_LAID : CELL_UNWOVEN;
     }
+  } else {
+    // Steps between the old and new k change state; so do the two endpoints.
+    const lo = Math.min(shownK, k), hi = Math.max(shownK, k);
+    for (let st = lo; st <= hi; st++)
+      for (let c = sch!.cellStart[st]; c < sch!.cellStart[st + 1]; c++) {
+        const i = sch!.cells[c];
+        packed[i * 4 + 3] = st < k ? CELL_BEATEN : st === k ? CELL_LAID : CELL_UNWOVEN;
+      }
   }
+  shownK = k;
   renderer.uploadState(s, packed);
   dirty = true;
+  updateWeaveUi();
 }
+
+let uiStamp = 0;
+function updateWeaveUi(force = false): void {
+  const now = performance.now();
+  if (!force && now - uiStamp < 120) return;
+  uiStamp = now;
+  const sch = schedule;
+  const total = sch?.stepCount ?? 0;
+  const k = weaving.k;
+  progressOut.textContent = k === null || !sch || k >= total ? '成品' : `${Math.floor(k)} / ${total}`;
+  if (document.activeElement !== progressEl) progressEl.value = String(k === null || !total ? 1000 : Math.round((Math.min(k, total) / total) * 1000));
+  playBtn.textContent = weaving.playing ? '❚❚ 暂停 pause' : '▶ 织 weave';
+  modeBtns.forEach((b) => b.classList.toggle('on', b.dataset.mode === weaving.mode));
+  modeNote.innerHTML = weaving.mode === 'regions'
+    ? '<span class="zh">分区推进：每一块只要求它脚下已经织好，像按依赖图执行的分块填充，不是逐行扫描。</span><br><span class="en">Region order: each block only needs the row beneath it woven — a dependency-ordered tile fill, not a scanline.</span>'
+    : '<span class="zh">逐行：整幅自下而上，像扫描线。织成的布和分区推进完全一样，只是过程不同。</span><br><span class="en">Row by row, bottom to top, like a scanline. The finished cloth is identical; only the process differs.</span>';
+  if (!sch || !build || k === null || k >= total) {
+    captionEl.innerHTML = '';
+    barsEl.innerHTML = '';
+    return;
+  }
+  captionEl.innerHTML = renderStepCaption(sch, Math.floor(k), build.regions, drawing.palette);
+  barsEl.innerHTML = renderSchedule(sch, Math.floor(k), build.regions, drawing.palette);
+}
+
 progressEl.oninput = () => {
+  const sch = ensureSchedule();
+  if (!sch) return;
   const v = +progressEl.value;
-  const rows = drawing.rows;
-  progressRow = v >= 1000 ? -1 : Math.floor((v / 1000) * rows);
-  progressOut.textContent = progressRow < 0 ? '成品' : `${progressRow} / ${rows}`;
-  uploadWithProgress();
+  weaving.k = v >= 1000 ? null : (v / 1000) * sch.stepCount;
+  weaving.playing = false;
+  applyProgress();
+  updateWeaveUi(true);
 };
+const speedOf = (v: number) => Math.round(2 * Math.pow(10, (v / 1000) * 3)); // 2 .. 2000 steps/s
+speedEl.oninput = () => {
+  weaving.stepsPerSec = speedOf(+speedEl.value);
+  speedOut.textContent = `${weaving.stepsPerSec} 步/s`;
+};
+speedEl.oninput(new Event('input'));
+playBtn.onclick = () => {
+  const sch = ensureSchedule();
+  if (!sch) return;
+  if (!weaving.playing && (weaving.k === null || weaving.k >= sch.stepCount)) weaving.k = 0;
+  weaving.playing = !weaving.playing;
+  applyProgress();
+  updateWeaveUi(true);
+};
+modeBtns.forEach((b) => (b.onclick = () => {
+  weaving.mode = b.dataset.mode as 'regions' | 'rows';
+  schedule = null;
+  ensureSchedule();
+  applyProgress(true);
+  updateWeaveUi(true);
+}));
+
 function syncWeave(): void {
   const on: Record<string, boolean> = { backlit: toggles.backlit, flipped: toggles.flipped, slits: view.showSlits, rotate: anim.autoRotate };
   weaveBtns.forEach((b) => b.classList.toggle('on', on[b.dataset.t!]));
@@ -502,7 +633,11 @@ weaveBtns.forEach((b) => {
   b.onclick = () => {
     const t = b.dataset.t!;
     if (t === 'backlit') toggles.backlit = !toggles.backlit;
-    if (t === 'flipped') toggles.flipped = !toggles.flipped;
+    if (t === 'flipped') {
+      toggles.flipped = !toggles.flipped;
+      // Turn over: orbit half a turn round the vertical axis.
+      flipYaw = (flipYaw ?? orbit.yaw) + (toggles.flipped ? Math.PI : -Math.PI);
+    }
     if (t === 'slits') view.showSlits = !view.showSlits;
     if (t === 'rotate') anim.autoRotate = !anim.autoRotate;
     syncWeave();
@@ -521,7 +656,12 @@ function setStage(s: Stage): void {
   weavePanel.hidden = s !== 'weave';
   if (s !== 'weave') {
     toggles.flipped = false;
-    silk.flipTheta = 0;
+    flipYaw = null;
+    weaving.playing = false;
+  } else {
+    ensureSchedule();
+    Object.assign(orbit, fitOrbitNow());
+    updateWeaveUi(true);
   }
   hover = null;
   uploadHilite();
@@ -554,7 +694,8 @@ let space = false;
 let stroke: { snap: Snap; w: number; r: number } | null = null;
 let down: { x: number; y: number } | null = null;
 
-attachCameraControls(canvas, cam, fit, () => (dirty = true), (e) => stage !== 'draw' || space || e.button !== 0);
+attachCameraControls(canvas, cam, fit, () => (dirty = true), (e) => stage !== 'draw' || space || e.button !== 0, () => stage !== 'weave');
+attachOrbitControls(canvas, orbit, surface, fitOrbitNow, () => stage === 'weave', () => (dirty = true));
 
 function applyTool(w: number, r: number): void {
   const color = draw.tool === 'eraser' ? 0 : draw.color;
@@ -607,8 +748,7 @@ canvas.addEventListener('pointermove', (e) => {
     }
   }
   if (build && c) {
-    const warp = toggles.flipped ? drawing.warps - 1 - c.w : c.w;
-    renderHover(build, warp, c.r);
+    renderHover(build, c.w, c.r);
   } else renderHover(null, -1, -1);
 });
 const endStroke = () => {
@@ -724,7 +864,15 @@ fCanvas.add(expert, 'seed', 1, 99, 1).name('k-means seed');
 const fView = gui.addFolder('视图 view');
 fView.add(view, 'showGrid').name('网格 grid').onChange(redraw);
 fView.add(view, 'sourceMix', 0, 1, 0.01).name('画稿 drawing overlay').onChange(redraw);
-fView.add({ reset: () => { Object.assign(cam, fit()); dirty = true; } }, 'reset').name('复位 fit view');
+fView.add({ reset: () => { Object.assign(cam, fit()); Object.assign(orbit, fitOrbitNow()); dirty = true; } }, 'reset').name('复位 fit view');
+fView.add(shape, 'bend', 0, 1, 0.01).name('弯曲 bend').onChange(redraw);
+fView.add(shape, 'wave', 0, 1, 0.01).name('起伏 ripple').onChange(redraw);
+const fSched = gui.addFolder('分区推进 scheduling');
+const reSched = () => { schedule = null; if (stage === 'weave') { ensureSchedule(); applyProgress(true); } };
+fSched.add(expert, 'riseMax', 1, 30, 1).name('高差上限 rise max (rows)').onChange(reSched);
+fSched.add(expert, 'pocketMinW', 0, 12, 1).name('窄沟宽 pocket < warps').onChange(reSched);
+fSched.add(expert, 'pocketMaxD', 1, 30, 1).name('窄沟深 pocket ≤ rows').onChange(reSched);
+fSched.add(expert, 'sameColour').name('同色优先 same colour first').onChange(reSched);
 const fLight = gui.addFolder('光 light');
 fLight.add(silk, 'mode', ['silk', 'flat']).name('渲染 render').onChange(redraw);
 fLight.add(silk, 'lightAzimuth', 0, 360, 1).name('方位 azimuth').onChange(redraw).listen();
@@ -743,7 +891,7 @@ fThread.add(silk, 'relief', 0.1, 2, 0.01).name('起伏 relief').onChange(redraw)
 fThread.add(silk, 'weftFill', 0.7, 1, 0.01).name('纬满 weft fill').onChange(redraw);
 fThread.add(silk, 'twist', 0, 30, 0.5).name('捻角 twist °').onChange(redraw);
 fThread.add(silk, 'dyeJitter', 0, 0.4, 0.005).name('染色不匀 dye jitter').onChange(redraw);
-for (const f of [fEdge, fTech, fCanvas, fView, fLight, fThread]) f.close();
+for (const f of [fEdge, fTech, fCanvas, fView, fSched, fLight, fThread]) f.close();
 
 // ---- Boot ----
 function resize(): void {
@@ -754,6 +902,7 @@ function resize(): void {
     canvas.width = w;
     canvas.height = h;
     Object.assign(cam, fit());
+    if (stage === 'weave') Object.assign(orbit, fitOrbitNow());
     dirty = true;
   }
 }
@@ -776,19 +925,29 @@ function frame(now: number): void {
     silk.backlight = ease(silk.backlight, bTarget, 5);
     dirty = true;
   }
-  const fTarget = toggles.flipped ? Math.PI : 0;
-  if (silk.flipTheta !== fTarget) {
-    const step = (Math.PI / 0.9) * dt; // ~0.9 s per half turn
-    const d = fTarget - silk.flipTheta;
-    silk.flipTheta = Math.abs(d) <= step ? fTarget : silk.flipTheta + Math.sign(d) * step;
+  if (flipYaw !== null) {
+    const step = (Math.PI / 1.1) * dt; // ~1.1 s per half turn
+    const d = flipYaw - orbit.yaw;
+    orbit.yaw = Math.abs(d) <= step ? flipYaw : orbit.yaw + Math.sign(d) * step;
+    if (orbit.yaw === flipYaw) flipYaw = null;
     dirty = true;
+  }
+  if (weaving.playing && stage === 'weave' && schedule) {
+    weaving.k = (weaving.k ?? 0) + weaving.stepsPerSec * dt;
+    if (weaving.k >= schedule.stepCount) {
+      weaving.k = null;
+      weaving.playing = false;
+      updateWeaveUi(true);
+    }
+    applyProgress();
   }
   if (anim.autoRotate && stage === 'weave') {
     silk.lightAzimuth = (silk.lightAzimuth + anim.rotateSpeed * dt) % 360;
     dirty = true;
   }
   if (dirty) {
-    renderer.render(cam, view, stage === 'weave' ? silk : { ...silk, mode: 'draft' });
+    if (stage === 'weave') renderer.render(cam, view, silk, { orbit, surface: surface() });
+    else renderer.render(cam, view, { ...silk, mode: 'draft' }, undefined, [0.914, 0.89, 0.839]);
     dirty = false;
   }
   requestAnimationFrame(frame);

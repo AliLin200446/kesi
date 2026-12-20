@@ -256,3 +256,13 @@ body[data-stage='weave'] .panel button.on { background: #d9d3c7; color: #111; }
 .panel .slit-note { margin-top: 14px; }
 body[data-stage='weave'] .panel .size input { accent-color: #d9d3c7; }
 .panel .progress-out { white-space: nowrap; width: auto; min-width: 64px; font-family: var(--mono); font-size: 11px; }
+.panel .play button { flex: 1; }
+.panel .play .playbtn { flex: 1.3; }
+.panel .caption { font-size: 12px; line-height: 1.5; min-height: 54px; margin: 8px 0 4px; }
+.panel .caption .en { display: block; opacity: 0.6; font-family: var(--mono); font-size: 10px; }
+.chip { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 3px -1px 2px; outline: 1px solid rgba(255,255,255,0.25); }
+.panel .regionbars .rbar { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-family: var(--mono); font-size: 10px; }
+.panel .regionbars .track { flex: 1; height: 4px; background: rgba(255,255,255,0.12); border-radius: 2px; overflow: hidden; }
+.panel .regionbars .track span { display: block; height: 100%; background: #d9d3c7; }
+.panel .regionbars .pct { width: 30px; text-align: right; }
+.panel .slit-more summary { cursor: pointer; margin-top: 10px; font-size: 11px; opacity: 0.75; }

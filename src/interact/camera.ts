@@ -49,6 +49,8 @@ export function attachCameraControls(
   onChange: () => void,
   /** Whether a one-pointer drag starting with this event pans (else the tool gets it). */
   canPan: (e: PointerEvent) => boolean = () => true,
+  /** Off while another control owns the canvas (the 3D orbit in the weave stage). */
+  enabled: () => boolean = () => true,
 ): void {
   const dpr = () => window.devicePixelRatio || 1;
   const pointers = new Map<number, { x: number; y: number }>();
@@ -69,6 +71,7 @@ export function attachCameraControls(
   canvas.addEventListener(
     'wheel',
     (e) => {
+      if (!enabled()) return;
       e.preventDefault();
       const k = e.deltaMode === 1 ? 0.05 : 0.0018;
       zoomAt(e.offsetX * dpr(), e.offsetY * dpr(), Math.exp(-e.deltaY * k));
@@ -77,6 +80,7 @@ export function attachCameraControls(
   );
 
   canvas.addEventListener('pointerdown', (e) => {
+    if (!enabled()) return;
     // A second finger always joins (pinch), even when the first one draws.
     if (pointers.size === 0 && !canPan(e)) return;
     canvas.setPointerCapture(e.pointerId);
@@ -110,7 +114,7 @@ export function attachCameraControls(
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('dblclick', (e) => {
-    if (!canPan(e as PointerEvent)) return;
+    if (!enabled() || !canPan(e as PointerEvent)) return;
     Object.assign(cam, getFit());
     onChange();
   });

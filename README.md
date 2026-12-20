@@ -222,3 +222,9 @@ Three stages: ① 画 draw (canvas on the warps, 12 shuttles, demo cloud, image 
 - Every row counts as a slit; stats follow SPEC §6.6 (picks = segments × 2, slits ≥ slitMinRun, slit cells, longest).
 - Cell state in the texture's A channel: unwoven / laid / beaten. The weave panel's progress slider previews it row by row; the region scheduler comes in phase 4.
 - Hand-computed tests: `src/weave/phase3.test.ts`.
+
+#### v2 Phase 4 — 3D cloth and region scheduling
+- The weave stage is 3D: `cloth.vert` lays a mesh on a gently bent cloth (bend and ripple in expert → 视图). Drag to orbit, right/shift drag to pan, zoom towards the pointer down to single threads, double-click to refit. `cloth.frag` keeps the thread model and shades it per pixel in the local frame. 翻面 orbits half a turn to the back. No parallax occlusion mapping yet.
+- P0-01: where a pick passes under a warp, the warp is drawn in front of it (occlusion swaps, not just height). Laid picks show the whole crossing; beaten picks show a short lens where the neighbouring picks close over it.
+- Region scheduling (`src/weave/schedule.ts`, `runs.ts`): greedy and deterministic, hard rules H1–H4, tolerances S1/S2 in expert → 分区推进. The four examples of REGION-SCHEDULING §6 are tests. Play / scrub / speed, 分区 vs 逐行, one caption for why the shuttle moved, progress bars for the largest regions.
+- Frame time (M3 Pro, 3840×2160 drawing buffer, GPU time measured with a readback): 9.5 ms fitted, 3–4 ms zoomed in, at a grazing angle, or backlit.
