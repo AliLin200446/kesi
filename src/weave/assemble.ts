@@ -58,7 +58,7 @@ export interface AssembleOptions {
   slitMinRun: number;
 }
 
-const WOVEN_QIANG = new Set(['changduan', 'mushu', 'fengwei']);
+export const WOVEN_QIANG: ReadonlySet<string> = new Set(['changduan', 'mushu', 'fengwei']);
 
 export function emptyAssignments(defaultEdge: EdgeHandling = { kind: 'slit' }): Assignments {
   return { regions: new Map(), boundaries: new Map(), edges: new Map(), defaultEdge, seed: 1 };

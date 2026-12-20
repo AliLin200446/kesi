@@ -266,3 +266,19 @@ body[data-stage='weave'] .panel .size input { accent-color: #d9d3c7; }
 .panel .regionbars .track span { display: block; height: 100%; background: #d9d3c7; }
 .panel .regionbars .pct { width: 30px; text-align: right; }
 .panel .slit-more summary { cursor: pointer; margin-top: 10px; font-size: 11px; opacity: 0.75; }
+
+/* Weave annotations: thin line, small bilingual words. */
+.annotations { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+.annotations svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.annotations line { stroke: rgba(240, 234, 222, 0.75); stroke-width: 1; }
+.anno { position: absolute; left: 0; top: 0; padding: 0 2px 3px; border-bottom: 1px solid rgba(240, 234, 222, 0.75);
+  color: #f0eade; text-shadow: 0 0 4px rgba(0, 0, 0, 0.8); white-space: nowrap; will-change: transform, opacity; }
+.anno .zh { display: block; font: 13px/1.3 "Noto Serif SC", "Source Han Serif SC", serif; }
+.anno .en { display: block; font: 10px/1.3 ui-monospace, "SF Mono", Menlo, monospace; opacity: 0.75; }
+
+/* Export */
+.export .row { gap: 6px; flex-wrap: wrap; }
+.export select { font: inherit; }
+.export-cover { position: fixed; inset: 0; z-index: 2000; background: rgba(12, 12, 14, 0.92); color: #f0eade;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font: 14px ui-monospace, Menlo, monospace; }
+.export-cover progress { width: 320px; }

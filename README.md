@@ -235,3 +235,8 @@ Three stages: ① 画 draw (canvas on the warps, 12 shuttles, demo cloud, image 
 - LOD (expert → 背面线头): a cap on ribbons; the tails beyond it, and all tails once ribbons are thinner than a pixel, are drawn as a fuzz layer whose density and colour are splatted from the tails themselves.
 - Tails that would leave the cloth are turned back onto it. The HUD counts runs and tails. Tails, ribbons and fuzz alike, appear with their run while weaving (the fuzz is updated incrementally per step). Tails are built only in the weave stage.
 - Frame time (noise drawing, 18 542 tails, 1728×1670 buffer): 7.5 ms with tails, 3.1 ms without.
+
+#### v2 Phase 6 — annotations and export
+- Annotations (`src/ui/annotations.ts`): while weaving, a thin leader line and a few bilingual words at the cell where a scheduler event happens (new shuttle, cut + tail, waits for the block below, slit, join, qiang, outline, guan). At most 3 at a time, one per kind, fading after ~2 s.
+- Export (weave panel → 输出): front, back and backlit PNG at 1080p or 4K; the data card (counts only); a 24 s mp4 (orbit → backlight → turn over to the tails). Every export renders the finished cloth at a fixed size, frame by frame in virtual time, then restores the weaving position.
+- Video encoding: WebCodecs H.264 muxed with [Mediabunny](https://github.com/Vanilagy/mediabunny) 1.66.8 (MPL-2.0, pinned). Chrome only. Measured on an M3 Pro: 1080p in 5 s (73 MB), 4K in 15 s (122 MB).

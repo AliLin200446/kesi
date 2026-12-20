@@ -6,7 +6,9 @@
 import GUI from 'lil-gui';
 import type { Assignments, BoundaryTechnique, Drawing, Regions, RegionTechnique } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
-import { attachOrbitControls, fitOrbit, orbitPick, type Orbit, type Surface } from './interact/orbit';
+import { attachOrbitControls, clothSurface, fitOrbit, orbitFrame, orbitPick, type Orbit, type Surface } from './interact/orbit';
+import { AnnotationLayer, pickAnnotations } from './ui/annotations';
+import { canExportVideo, dataCardBlob, download, exportImage, exportVideo, type ExportHost, type ExportSize, type ImageView } from './export/exporter';
 import { buildSchedule, writeStepStates, type ScheduleResult } from './weave/schedule';
 import { renderSchedule, renderStepCaption } from './ui/schedule-hud';
 import { attachImageDrop, pickImage } from './interact/image-input';
@@ -196,6 +198,9 @@ function rebuild(refit: boolean): boolean {
     build, drawing, regions, assignments, cam, view, silk, anim, toggles, expert, renderer, orbit, shape, weaving,
     schedule: () => schedule,
     tailOpts, applyTailCap: () => { applyTailCap(); if (build) renderStats(build, expert.slitMinRun, tailInfo()); dirty = true; },
+    // Debug only: renders what is on the loom now (no finished-cloth setup, no export guard).
+    exportBlob: (kind: ImageView | 'card', size: ExportSize = '1080p') => kind === 'card' ? dataCardBlob({ build: build!, assignments, runs: tailRuns, slitMinRun: expert.slitMinRun }) : exportImage(exportHost, size, kind),
+    exportVideoBlob: (size: ExportSize = '1080p') => exportVideo(exportHost, size, () => {}, new AbortController().signal),
     rebuild, commitDrawing, setStage, useImage, select: (s: Selection) => { selection = s; uploadHilite(); updateGrid(); dirty = true; },
     applyCard: (key: string) => onCard(CARDS.find((c) => c.key === key)!), markDirty: () => (dirty = true),
   };
@@ -508,9 +513,118 @@ weavePanel.innerHTML = `
   <div class="row size"><span class="lbl">速度 speed</span><input type="range" min="0" max="1000" step="1" value="500" class="speed"><output class="speed-out"></output></div>
   <p class="caption"></p>
   <div class="regionbars"></div>
-  <p class="note mode-note"></p>`;
+  <p class="note mode-note"></p>
+  <div class="lbl">输出 export</div>
+  <div class="export">
+    <div class="row"><select class="exp-size"><option value="4K">4K 3840×2160</option><option value="1080p">1080p 1920×1080</option></select></div>
+    <div class="row">
+      <button data-exp="front">正面 front</button>
+      <button data-exp="back">背面 back</button>
+      <button data-exp="backlit">逆光 backlit</button>
+    </div>
+    <div class="row">
+      <button data-exp="card">数据卡 data card</button>
+      <button data-exp="video">视频 video · mp4</button>
+    </div>
+    <p class="note">图片和视频按固定尺寸逐帧离屏渲染，导出的是织完的成品。视频 24 秒：环绕 → 逆光 → 翻面看线头（需要 Chrome）。<br><span class="en">Fixed-size, frame-by-frame renders of the finished cloth. Video, 24 s: orbit → backlight → turn over to the tails (Chrome).</span></p>
+  </div>`;
 left.appendChild(weavePanel);
 const weaveBtns = [...weavePanel.querySelectorAll<HTMLButtonElement>('[data-t]')];
+
+// ---- Annotations (SPEC §5.3) ----
+const annos = new AnnotationLayer(document.body);
+/** Css px of an event's place (a cell, or for join / slit-long the gap after `warp`); null off screen or facing away. */
+function projectCell(warp: number, row: number, gap = false): [number, number] | null {
+  if (!build) return null;
+  const s = build.state;
+  const fr = orbitFrame(orbit, canvas.width / canvas.height);
+  const sf = surface();
+  const u = (warp + (gap ? 1 : 0.5)) / s.warps, v = (row + 0.5) / s.rows;
+  const p = clothSurface(sf, u, v);
+  // Hidden behind the cloth: the surface normal points away from the eye.
+  const e = 1e-3, pu = clothSurface(sf, u + e, v), pv = clothSurface(sf, u, v + e);
+  const du = [pu[0] - p[0], pu[1] - p[1], pu[2] - p[2]], dv = [pv[0] - p[0], pv[1] - p[1], pv[2] - p[2]];
+  const nrm = [du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]];
+  const toEye = [fr.eye[0] - p[0], fr.eye[1] - p[1], fr.eye[2] - p[2]];
+  // The cloth is thin: a cell shows from either side, unless seen edge-on.
+  const facing = (nrm[0] * toEye[0] + nrm[1] * toEye[1] + nrm[2] * toEye[2]) / (Math.hypot(...nrm) * Math.hypot(...toEye));
+  if (Math.abs(facing) < 0.08) return null;
+  const m = fr.viewProj;
+  const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
+  const y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+  const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+  if (w <= 0) return null;
+  const nx = x / w, ny = y / w;
+  if (Math.abs(nx) > 1 || Math.abs(ny) > 1) return null;
+  return [(nx * 0.5 + 0.5) * canvas.clientWidth, (0.5 - ny * 0.5) * canvas.clientHeight];
+}
+
+// ---- Export (SPEC §5.4 / §9) ----
+let exporting = false;
+let exportSilk: SilkParams = silk; // frozen copy while exporting (the light must not move mid-video)
+const exportHost: ExportHost = {
+  canvas,
+  surface: () => surface(),
+  render: (o, backlight) =>
+    renderer.render(cam, view, { ...exportSilk, backlight }, { orbit: o, surface: surface(), stepK: Infinity, showTails: tailOpts.show }),
+};
+
+/** Run an export on the finished cloth, covering the screen; restores the weaving state after. */
+async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): Promise<void> {
+  if (exporting || !build) return;
+  exporting = true; // before any await: a second click must not start another export
+  if (kind === 'video' && !(await canExportVideo(size))) {
+    exporting = false;
+    toast('这个浏览器不能编码 H.264 视频，请用 Chrome · this browser cannot encode H.264 video; use Chrome');
+    return;
+  }
+  const saved = { k: weaving.k, playing: weaving.playing };
+  exportSilk = { ...silk };
+  const ac = new AbortController();
+  const cover = document.createElement('div');
+  cover.className = 'export-cover';
+  cover.innerHTML = `<div>导出中 exporting…</div><progress max="1" value="0"></progress><div class="exp-n"></div>${kind === 'video' ? '<button>取消 cancel</button>' : ''}`;
+  cover.querySelector('button')?.addEventListener('click', () => ac.abort());
+  document.body.appendChild(cover);
+  const bar = cover.querySelector('progress')!, label = cover.querySelector('.exp-n')!;
+  try {
+    weaving.playing = false;
+    weaving.k = null;
+    annos.clear();
+    applyProgress(true);
+    ensureTails();
+    if (kind === 'card') {
+      download(await dataCardBlob({ build, assignments, runs: tailRuns, slitMinRun: expert.slitMinRun }), 'kesi-data-card.png');
+    } else if (kind === 'video') {
+      const t0 = performance.now();
+      const blob = await exportVideo(exportHost, size, (f, n) => {
+        bar.value = f / n;
+        label.textContent = `${f} / ${n} frames`;
+      }, ac.signal);
+      download(blob, `kesi-orbit-backlight-back-${size}.mp4`);
+      toast(`视频已导出 · video exported (${(blob.size / 1e6).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+    } else {
+      download(await exportImage(exportHost, size, kind), `kesi-${kind}-${size}.png`);
+    }
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') toast('已取消导出 · export cancelled');
+    else toast(`导出失败 · export failed: ${(err as Error).message}`);
+  } finally {
+    cover.remove();
+    weaving.k = saved.k;
+    weaving.playing = saved.playing;
+    exportSilk = silk;
+    exporting = false;
+    applyProgress(true);
+    updateWeaveUi(true);
+    resize(); // a window resize during the export was skipped
+    dirty = true;
+  }
+}
+const expSize = weavePanel.querySelector<HTMLSelectElement>('.exp-size')!;
+weavePanel.querySelectorAll<HTMLButtonElement>('[data-exp]').forEach((b) =>
+  b.addEventListener('click', () => void runExport(b.dataset.exp as ImageView | 'card' | 'video', expSize.value as ExportSize)),
+);
 // ---- Weaving (分区推进, REGION-SCHEDULING) ----
 // The schedule gives every cell a step; at step k cells of earlier steps are
 // beaten, step k is laid, later steps are unwoven (CONTRACT §5.1). The A
@@ -611,6 +725,7 @@ function uploadWithProgress(): void {
   const s = build.state;
   packed = packStateTexture(s);
   shownK = -2;
+  annos.clear(); // labels point at cells of the old grid
   applyProgress(true);
 }
 
@@ -623,6 +738,10 @@ function applyProgress(full = false): void {
   const sch = stage === 'weave' && weaving.k !== null ? ensureSchedule() : null;
   const k = sch && weaving.k !== null && weaving.k < sch.stepCount ? Math.floor(weaving.k) : -1;
   if (!full && k === shownK) return;
+  if (sch && k >= 0 && k > shownK && !exporting)
+    // From the finished cloth (shownK < 0) only the step landed on is announced.
+    annos.announce(pickAnnotations(sch.events, shownK >= 0 ? shownK : k - 1, k, weaving.playing ? weaving.stepsPerSec : 40), expert.slitMinRun, performance.now());
+  else if (k < shownK || k < 0) annos.clear();
   writeStepStates(packed, sch ?? { order: new Uint32Array(0), cellStart: new Uint32Array(0), cells: new Uint32Array(0) }, k, s.cellState, full || shownK < 0 ? -1 : shownK);
   shownK = k;
   renderer.uploadState(s, packed);
@@ -715,6 +834,7 @@ function setStage(s: Stage): void {
   drawPanel.el.hidden = s !== 'draw';
   grid.el.hidden = s !== 'tech';
   weavePanel.hidden = s !== 'weave';
+  if (s !== 'weave') annos.clear();
   if (s !== 'weave') {
     toggles.flipped = false;
     flipYaw = null;
@@ -851,6 +971,7 @@ canvas.addEventListener('pointerleave', () => {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
+  if (exporting) return; // no stage changes or undo in the middle of an export
   if ((e.target as HTMLElement).closest('input, select, textarea')) return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'z') {
@@ -972,6 +1093,7 @@ for (const f of [fEdge, fTech, fCanvas, fView, fTails, fSched, fLight, fThread])
 
 // ---- Boot ----
 function resize(): void {
+  if (exporting) return;
   const dpr = window.devicePixelRatio || 1;
   const w = Math.round(canvas.clientWidth * dpr);
   const h = Math.round(canvas.clientHeight * dpr);
@@ -1029,6 +1151,11 @@ function frame(now: number): void {
   if (anim.autoRotate && stage === 'weave') {
     silk.lightAzimuth = (silk.lightAzimuth + anim.rotateSpeed * dt) % 360;
     dirty = true;
+  }
+  if (annos.active && stage === 'weave') annos.draw(now, (w, r, gap) => projectCell(w, r, gap));
+  if (exporting) {
+    requestAnimationFrame(frame);
+    return;
   }
   if (dirty) {
     if (stage === 'weave') {

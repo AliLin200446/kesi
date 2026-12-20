@@ -308,3 +308,107 @@ Should
 Nits fixed: CHANGELOG order and wording (no `WeaveStats` object yet; HUD shows runs × 2); `stepK` finite in the uniform; `TAIL_SEG` / `SEG` cross-referenced; cap changes no longer recompute the tails.
 Nits left: `commitDrawing` / `applyTailCap` on `window.kesi` (debug handle, used for browser checks); ribbons blend unsorted; `computeRuns` also runs inside the scheduler.
 Browser check (in-app browser): front view shows no tails; back shows ribbons with fibre twist; cap 150 leaves the rest as strand-like fuzz in matching colours; mid-weave shows tails only up to the fell. No GL errors. Noise drawing with 18 542 tails: 7.5 ms per frame at 1728×1670, 3.1 ms without tails.
+
+## REVIEW (Phase 6) — reviewer subagent, 2026-12-20
+
+Scope: uncommitted working tree vs HEAD on v2-integration. New files: src/export/{video-script,data-card,exporter,export.test}.ts and src/ui/{annotations,annotation-text}.ts. Touched: main.ts, style.css, package.json/lock, SPEC.md, README.md. I read code, specs and tests only. No browser was run.
+
+Checklist
+1. 越界: pass. The changes stay in export/ui/main plus docs. Mediabunny is the dependency SPEC §9.3 names. Nothing unrelated was edited.
+2. 契约一致性: pass, with one nit.
+   - The interface layer writes the words for every event the scheduler emits (CONTRACT §7). turn-slit and jie are not emitted and get no text.
+   - wait-below is placed at row/warp, which is the blocked group (schedule.ts:276 `gRow[ng]`, `gA[ng]`). Its text, "waits for the block below", matches the contract.
+   - Merged events show `data.count`.
+   - [nit] main.ts:539: join and slit-long carry a gap index (schedule.ts:342, 353), but projectCell uses `(warp+0.5)/warps`, so their leader lines land half a cell left of the gap. Fix: for those kinds use `(warp+1)/warps`.
+3. 边界情况 (checked by reading the code and by the vitest run):
+   - Events at step 0 are never announced. Play from the finished cloth sets k=0 while shownK=-1, and main.ts:722 requires `shownK >= 0`. [nit] Fix: when shownK<0 and k>=0, announce with `from = k-1`.
+   - A rebuild while in the weave stage (uploadWithProgress sets shownK=-2) leaves live labels pointing at cells of the old grid until they fade (~2 s). [nit] Fix: call `annos.clear()` in uploadWithProgress.
+   - Scrubbing backwards, finishing (k→-1) and leaving the stage all clear the labels (main.ts:724, setStage). Labels are removed from the DOM, so there is no leak.
+   - High speed (> 150 steps/s) drops run notes. A jump > max(30, 0.5·sps) shows only the step landed on. The tests cover both.
+   - Video timeline: 720 frames, t = 0 … 23.967. Smoothness is tested frame by frame.
+4. 禁止伪造: pass on hand time, lengths and densities. One [should] on the technique list.
+   - The data card shows only counts. `longest slit, rows` is a row count, not a length.
+   - The test bans time, length and density words. SPEC marks what is not done yet: shuttle props and the PNG-sequence fallback.
+   - [should] data-card.ts:46–47: qiang subtypes are filtered by "boundary not in pending.boundaries". That filter is wrong in three ways:
+     (a) A boundary that has a woven sub (e.g. mushu) plus a pending one (baoxin) is in pending, so its woven mushu is dropped.
+     (b) A boundary in `counts.qiangNoTeeth` (no vertical edge, so no teeth woven) still lists its sub as woven.
+     (c) Stale boundary ids that assemble skips (`!reg.boundaries[bid]`) are listed.
+     Fix: list `t.sub` only when `WOVEN_QIANG.has(t.sub) && b.regions.boundaries[id] && !b.counts.qiangNoTeeth.includes(id)`. Export WOVEN_QIANG from assemble.ts. Add a test: one woven boundary plus one baoxin boundary, and check that only the woven sub is listed and pending = 1.
+   - [nit] annotation-text.ts:27: "勾：深色勾边 / outline in the dark thread". The outline colour is the assigned one, and only defaults to the darkest (outline-boundary.ts:9). Fix: "勾：勾边 / outline thread".
+5. 常量出处: pass. VIDEO_SECONDS, VIDEO_FPS, the annotation timings and the 150 steps/s threshold are UI choices, not craft numbers. The `slitMinRun` in the text comes from the parameter.
+6. 测试与构建: pass.
+   - `npx tsc --noEmit`: clean.
+   - `npx vitest run`: 13 files, 139 tests passed.
+   - `npm run build`: OK. Main chunk 170.01 kB. Mediabunny is split into a lazy 820 kB chunk (chunk-size warning only).
+
+Specific checks
+- Supply chain: pass.
+  - package.json pins `"mediabunny": "1.66.8"` exactly.
+  - The lockfile has the sha512 integrity for mediabunny and its two @types deps. The transitive `^0.1.11` resolves to 0.1.12, which the lockfile pins.
+  - The installed package.json is 1.66.8, MPL-2.0, with no install scripts. `npm ls` agrees.
+  - `import('mediabunny')` is dynamic and is reached only from canExportVideo/exportVideo.
+  - Version, licence, publisher and install flags are recorded in SPEC §9.3 and README. I did not independently check the npm publisher account.
+- exporter.ts:
+  - withSize restores width and height in `finally`, so exceptions and aborts are covered.
+  - Abort is checked per frame → `output.cancel()` → AbortError.
+  - CanvasSource timestamps are virtual (f/30, duration 1/30). `await source.add` gives backpressure, and preserveDrawingBuffer:true is set (renderer.ts:94). So there are no drops by construction. Not verified in a browser.
+  - [should] exporter.ts:82–92: if `output.start()`, `source.add()` or the render throws, the output is never cancelled and the encoder stays open. Fix: wrap the loop in try/catch, `await output.cancel()` on any error, and rethrow.
+- main.ts runExport:
+  - k and playing are saved and restored. k=null gives the finished cloth. Tails are ensured, annotations cleared, and the cover is removed in `finally`. resize() and the frame-loop render both return early while `exporting`.
+  - [should] main.ts:561–566 re-entrancy: `exporting` is set only after `await canExportVideo()`. A double click on video runs two exports. The second saves `{k:null, playing:false}`, and the first one's `finally` clears `exporting` while the second is still drawing. Fix: set `exporting = true` before the await, and reset it on the early return.
+  - [should] main.ts:555: exportHost.render reads the live `silk`. With the weave panel's 旋转 rotate toggle on, `silk.lightAzimuth` keeps advancing in frame() (main.ts:1129) in wall-clock time during the video, so the light swings according to encode speed. Fix: snapshot `const s0 = { ...silk }` at export start and render from it, or pause autoRotate while exporting.
+  - [should] Input is not locked during an export:
+    - The window keydown handler (main.ts:953) still runs. 1/2 changes stage; Cmd+Z undo rebuilds the build/schedule/tails mid-export.
+    - lil-gui is autoPlaced at z-index 1001, above `.export-cover` (z-index 50), so expert sliders stay live.
+    Fix: return early in the keydown handler when `exporting`, and give the cover a z-index above 1001 (or hide `gui.domElement` during the export).
+  - [nit] main.ts:1075: a window resize during the export is dropped, and nothing re-runs it afterwards. Fix: call `resize()` in runExport's `finally`.
+  - [nit] main.ts:567–572: applyProgress/ensureTails run before the `try`. If either throws, `exporting` stays true forever. Fix: move them inside the try.
+  - [nit] An aborted video is silent. Fix: toast "已取消 cancelled".
+- Debug handles (main.ts:201–202):
+  - [nit] exportBlob and exportVideoBlob bypass runExport.
+    - No finished-cloth state: the cell texture stays at the current k while stepK=Infinity.
+    - Tails may not be built.
+    - No `exporting` guard, so resize and the frame loop can race the video.
+    - `build!` throws with no build.
+    Fix: route them through a shared `withExportState(fn)` that runExport also uses, or label them debug-only in the code.
+- annotations.ts: pass.
+  - The pickAnnotations window is `(from, to]`, which matches `step` = index of the laid step and `floor(k)`.
+  - The projection uses the column-major viewProj from orbitFrame with the canvas buffer aspect, mapped to client px. #fabric is fixed at inset 0, like the annotation layer.
+  - [nit] Cells on the far side (the back view) are still projected and labelled. Optional fix: skip when dot(normal, eye−p) < 0.
+- data-card.ts: pass apart from the qiang [should].
+  - picks = counts.picks = segments×2 (§6.6).
+  - Shuttles = computeRuns count (C7), shown separately from colours.
+  - Slits = counts.slits with length ≥ slitMinRun, and the label shows the threshold.
+  - Tails = runs×2, the same as the HUD.
+  - Pending techniques are listed apart, in the rust line.
+  - [nit] data-card.ts:99: swatches go on one row at 34 px each. 32 colours span 1088 px from x=80, into the counts column (x=780). Fix: wrap at ~18 per row.
+  - [nit] data-card.ts:130: the techniques and pending lines are not wrapped and can run past W=1600. Fix: pass `maxWidth` or wrap.
+- video-script.ts: pass.
+  - The order follows C6: orbit 0–8 s → backlight 8–15 s → turn over 16–19.5 s → close on the tails.
+  - It is 24 s at 30 fps, and smoothstep blends make the motion C¹ at segment joins.
+  - [nit] Backlight is still ~0.26 when the turn starts at 16 s, so the docstring "15–16.5 light back in front" overlaps the turn. Fine visually; the comment could say so.
+
+**Blockers**: none.
+**Should (fix before merge)**:
+- Qiang subtypes filtered by woven sub, not by pending boundary (data-card.ts:46), plus a test.
+- Cancel the output on any error (exporter.ts:82–92).
+- Re-entrancy across the canExportVideo await (main.ts:561).
+- Snapshot silk so auto-rotate cannot move the light mid-video (main.ts:555).
+- Lock keyboard and lil-gui during the export (main.ts:953, style.css:282).
+**Not verified**:
+- Actual mp4 frame count and duration, and the 1080p/4K timings and sizes in the README (needs Chrome).
+- PNG output at 4K on low-end GPUs.
+- The npm publisher identity.
+
+## DONE (Phase 6, after REVIEW) — Claude, 2026-12-20
+
+Should
+1. Data card 戗 subtypes: only `WOVEN_QIANG` subtypes on live boundaries that got teeth (now exported from assemble.ts); test with one woven (长短戗), one pending (虚实戗) and one stale boundary.
+2. Video: any failure or cancel after the output exists calls `output.cancel()` and rethrows.
+3. `exporting` is set before the first await; a double click starts one export (checked in the browser: one cover, one download).
+4. Exports render from a frozen copy of the silk parameters (`exportSilk`), so 转光 cannot move the light mid-video.
+5. Keydown ignored while exporting; the cover sits above lil-gui (z-index 2000).
+
+Nits fixed: join / slit-long labels anchor on the gap; step 0 announced when playback starts from the finished cloth; labels cleared on rebuild; resize re-run after an export; setup moved inside the `try`; cancel shows a toast; outline text no longer says "dark"; swatches wrap; technique lines wrap; labels hidden when the cloth is seen edge-on; video-script comment matches the overlap.
+Nits left: `window.kesi.exportBlob / exportVideoBlob` are debug-only (marked); no PNG-sequence fallback for video (SPEC §9.3 says so).
+Browser check (in-app browser, Chrome engine): 4K front / back / backlit PNGs (3840×2160; at 1:1 the backlit outline shows dotted bright slits), data card 3200×2000, 1080p video 24.0 s 1920×1080 (seeked at 2 / 12 / 22 s: orbit, backlit, back with tails), 4K video 15 s / 122 MB. No GL or console errors.
