@@ -136,3 +136,39 @@ export const QIANG_LONG_PER_BAND = 0.5;
 export const FENGWEI_MIN_PER_TOOTH = 2;
 /** 凤尾戗 longest stroke = this × band width. TODO: verify (chosen so the default 12 gives CONTRACT §9's old default 30). */
 export const FENGWEI_MAX_PER_BAND = 2.5;
+
+/**
+ * Thread tails on the back (SPEC §8.3). Lengths in warp pitches. A cut
+ * tail is roughly 1–2 cm; with historical warp densities that would be
+ * dozens of pitches, too long to read at demo grid sizes.
+ * TODO: verify; visual choices, not measured.
+ */
+export const TAIL_LEN_MIN = 4;
+export const TAIL_LEN_MAX = 13;
+/** Tail thread width in warp pitches (a loose weft, thinner than a beaten pick). TODO: verify; chosen by eye. */
+export const TAIL_WIDTH = 0.42;
+/** How far behind the cloth surface tails lie, warp pitches; and how far their middle lifts off. TODO: verify; chosen by eye. */
+export const TAIL_DEPTH = 0.18;
+export const TAIL_LIFT = 0.08;
+/**
+ * Shape of a tail, all hashed per tail from its seed. Visual choices, TODO: verify
+ * against the backs of real pieces:
+ * - direction: away from the segment (the anchor is its left end, so to the
+ *   left), spread over ±TAIL_ANGLE_SPREAD/2 rad; turned back into the cloth
+ *   when it would leave it;
+ * - anchor height: the middle of the first / last pick of the row (2 picks per row);
+ * - curl amplitude (fraction of the length) and cycles over the length;
+ * - sag: how far the end drops under gravity, fraction of the length;
+ * - width jitter: ± fraction of TAIL_WIDTH.
+ */
+export const TAIL_ANGLE_SPREAD = 1.8;
+export const TAIL_CURL_AMP: [number, number] = [0.03, 0.15];
+export const TAIL_CURL_CYCLES: [number, number] = [0.4, 1.8];
+export const TAIL_SAG: [number, number] = [0.15, 0.6];
+export const TAIL_WIDTH_JITTER = 0.15;
+/**
+ * Default LOD cap: tails drawn as ribbons; the rest only feed the fuzz layer.
+ * Chosen so a 480×300 noise drawing (worst case) stays well under 16 ms on an
+ * M3 Pro; most drawings have far fewer tails. Not a craft value.
+ */
+export const TAIL_CAP_DEFAULT = 20000;

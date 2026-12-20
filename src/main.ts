@@ -17,6 +17,11 @@ import { CARDS, TechniqueGrid, type CardDef } from './ui/technique-grid';
 import { markSelection, pickAt, sameSelection, type Selection } from './interact/pick';
 import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild } from './weave/assemble';
 import { packStateTexture } from './weave/build';
+import { computeRuns } from './weave/runs';
+import { computeTails, FuzzTimeline, packFuzz, selectTails, tailAppearSteps, tailInstances } from './weave/tails';
+import { srgbToLinear } from './weave/color';
+import { TAIL_CAP_DEFAULT } from './weave/craft-constants';
+import type { Tail } from './contracts';
 import {
   GUAN_LEVELS_DEFAULT,
   POCKET_MAX_D_DEFAULT,
@@ -176,10 +181,13 @@ function rebuild(refit: boolean): boolean {
   }
   build = b;
   schedule = null;
+  tailData = null;
+  tailRuns = computeRuns(b.state.segments).count; // cheap; the tails themselves are built in the weave stage
   if (stage === 'weave') ensureSchedule();
   uploadWithProgress();
+  if (stage === 'weave') ensureTails();
   renderer.uploadSource(drawingImage(drawing));
-  renderStats(b, expert.slitMinRun);
+  renderStats(b, expert.slitMinRun, tailInfo());
   uploadHilite();
   updateGrid();
   if (refit) Object.assign(cam, fit());
@@ -187,7 +195,8 @@ function rebuild(refit: boolean): boolean {
   (window as unknown as { kesi: unknown }).kesi = {
     build, drawing, regions, assignments, cam, view, silk, anim, toggles, expert, renderer, orbit, shape, weaving,
     schedule: () => schedule,
-    rebuild, setStage, useImage, select: (s: Selection) => { selection = s; uploadHilite(); updateGrid(); dirty = true; },
+    tailOpts, applyTailCap: () => { applyTailCap(); if (build) renderStats(build, expert.slitMinRun, tailInfo()); dirty = true; },
+    rebuild, commitDrawing, setStage, useImage, select: (s: Selection) => { selection = s; uploadHilite(); updateGrid(); dirty = true; },
     applyCard: (key: string) => onCard(CARDS.find((c) => c.key === key)!), markDirty: () => (dirty = true),
   };
   return true;
@@ -521,6 +530,70 @@ const weaving = { k: null as number | null, playing: false, mode: 'regions' as '
 let packed: Uint8Array | null = null;
 let shownK = -2; // integer step the texture shows; -1 = finished
 
+// ---- Thread tails (SPEC §8.3): data from the shuttle runs ----
+// Built only in the weave stage (like the schedule); counts are always shown.
+const tailOpts = { cap: TAIL_CAP_DEFAULT, show: true };
+let tailRuns = 0;
+let tailData: {
+  tails: Tail[]; drawn: Uint32Array; isDrawn: Uint8Array; pal: Float32Array;
+  timeline: FuzzTimeline | null; fuzzK: number; bufAll: Uint8Array; bufRest: Uint8Array;
+} | null = null;
+
+function tailInfo() {
+  return { runs: tailRuns, tails: tailRuns * 2, drawn: tailData ? tailData.drawn.length : Math.min(tailRuns * 2, tailOpts.cap) };
+}
+
+/** Build the tails, the drawn subset and their GPU data (weave stage only). */
+function ensureTails(): void {
+  if (tailData || !build) return;
+  const s = build.state;
+  const tails = computeTails(s.segments, computeRuns(s.segments), assignments.seed);
+  const pal = new Float32Array(32 * 3);
+  for (let i = 0; i < s.paletteSize * 3; i++) pal[i] = srgbToLinear(s.palette[i] / 255);
+  const n = s.warps * s.rows * 4;
+  tailData = { tails, drawn: new Uint32Array(0), isDrawn: new Uint8Array(tails.length), pal, timeline: null, fuzzK: NaN, bufAll: new Uint8Array(n), bufRest: new Uint8Array(n) };
+  applyTailCap();
+}
+
+/** The cap decides which tails are ribbons; the rest feed the fuzz layer. */
+function applyTailCap(): void {
+  if (!tailData || !build) return;
+  const s = build.state;
+  tailData.drawn = selectTails(tailData.tails, tailOpts.cap);
+  tailData.isDrawn.fill(0);
+  tailData.drawn.forEach((i) => (tailData!.isDrawn[i] = 1));
+  renderer.uploadTails(tailInstances(tailData.tails, tailData.drawn, s.cellAspect, { warps: s.warps, rows: s.rows }), new Float32Array(tailData.drawn.length));
+  resetTailSteps();
+}
+
+/** Appearance steps follow the schedule (step numbers in `order`); none outside weaving. */
+function resetTailSteps(): void {
+  if (!tailData || !build) return;
+  const s = build.state;
+  const steps = schedule ? tailAppearSteps(tailData.tails, schedule.order, s.warps) : new Float32Array(tailData.tails.length);
+  renderer.uploadTailSteps(Float32Array.from(tailData.drawn, (i) => steps[i]));
+  tailData.timeline = new FuzzTimeline(tailData.tails, steps, tailData.isDrawn, s.warps, s.rows, s.cellAspect, tailData.pal);
+  tailData.fuzzK = NaN;
+  updateFuzz();
+}
+
+/** Fuzz textures hold only the tails there at the current step. */
+function updateFuzz(): void {
+  if (!tailData?.timeline || !build) return;
+  const k = currentStepK();
+  if (k === tailData.fuzzK) return;
+  tailData.fuzzK = k;
+  tailData.timeline.setStep(k);
+  packFuzz(tailData.timeline.all, tailData.bufAll);
+  packFuzz(tailData.timeline.rest, tailData.bufRest);
+  renderer.uploadFuzz(tailData.bufAll, tailData.bufRest, build.state.warps, build.state.rows);
+}
+
+/** The step the cloth shows: Infinity when finished or not weaving. */
+function currentStepK(): number {
+  return stage === 'weave' && weaving.k !== null && schedule && weaving.k < schedule.stepCount ? Math.floor(weaving.k) : Infinity;
+}
+
 function ensureSchedule(): ScheduleResult | null {
   if (schedule || !build) return schedule;
   const s = build.state;
@@ -529,6 +602,7 @@ function ensureSchedule(): ScheduleResult | null {
     { mode: weaving.mode, riseMax: expert.riseMax, pocketMinW: expert.pocketMinW, pocketMaxD: expert.pocketMaxD, sameColour: expert.sameColour, slitMinRun: expert.slitMinRun },
   );
   if (weaving.k !== null) weaving.k = Math.min(weaving.k, schedule.stepCount);
+  resetTailSteps();
   return schedule;
 }
 
@@ -552,6 +626,7 @@ function applyProgress(full = false): void {
   writeStepStates(packed, sch ?? { order: new Uint32Array(0), cellStart: new Uint32Array(0), cells: new Uint32Array(0) }, k, s.cellState, full || shownK < 0 ? -1 : shownK);
   shownK = k;
   renderer.uploadState(s, packed);
+  updateFuzz();
   dirty = true;
   updateWeaveUi();
 }
@@ -647,6 +722,7 @@ function setStage(s: Stage): void {
     applyProgress(true); // finished cloth outside the weave stage
   } else {
     ensureSchedule();
+    ensureTails();
     applyProgress(true); // the schedule may have changed while away
     Object.assign(orbit, fitOrbitNow());
     updateWeaveUi(true);
@@ -855,6 +931,13 @@ fView.add(view, 'sourceMix', 0, 1, 0.01).name('画稿 drawing overlay').onChange
 fView.add({ reset: () => { Object.assign(cam, fit()); Object.assign(orbit, fitOrbitNow()); dirty = true; } }, 'reset').name('复位 fit view');
 fView.add(shape, 'bend', 0, 1, 0.01).name('弯曲 bend').onChange(redraw);
 fView.add(shape, 'wave', 0, 1, 0.01).name('起伏 ripple').onChange(redraw);
+const fTails = gui.addFolder('背面线头 tails');
+fTails.add(tailOpts, 'show').name('显示线头 show tails').onChange(redraw);
+fTails.add(tailOpts, 'cap', 0, 60000, 500).name('线头上限 LOD cap').onFinishChange(() => {
+  applyTailCap();
+  if (build) renderStats(build, expert.slitMinRun, tailInfo());
+  redraw();
+});
 const fSched = gui.addFolder('分区推进 scheduling');
 const reSched = () => { schedule = null; if (stage === 'weave') { ensureSchedule(); applyProgress(true); } };
 fSched.add(expert, 'riseMax', 1, 30, 1).name('高差上限 rise max (rows)').onChange(reSched);
@@ -885,7 +968,7 @@ fThread.addColor(warpHex, 'warp').name('经线色 warp colour').onChange((v: str
   silk.warpColor = [1, 3, 5].map((k) => parseInt(v.slice(k, k + 2), 16) / 255) as [number, number, number];
   redraw();
 });
-for (const f of [fEdge, fTech, fCanvas, fView, fSched, fLight, fThread]) f.close();
+for (const f of [fEdge, fTech, fCanvas, fView, fTails, fSched, fLight, fThread]) f.close();
 
 // ---- Boot ----
 function resize(): void {
@@ -948,7 +1031,9 @@ function frame(now: number): void {
     dirty = true;
   }
   if (dirty) {
-    if (stage === 'weave') renderer.render(cam, view, silk, { orbit, surface: surface() });
+    if (stage === 'weave') {
+      renderer.render(cam, view, silk, { orbit, surface: surface(), stepK: currentStepK(), showTails: tailOpts.show });
+    }
     else renderer.render(cam, view, { ...silk, mode: 'draft' }, undefined, [0.914, 0.89, 0.839]);
     dirty = false;
   }

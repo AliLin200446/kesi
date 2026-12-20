@@ -30,6 +30,12 @@ uniform sampler2D uSource;   // the drawing, top row first
 uniform sampler2D uFarA;     // far-field response (mip chain), see uPass 1
 uniform sampler2D uFarB;
 uniform sampler2D uHilite;   // R8: 1 = selected, 0.5 = hovered region/boundary cells
+uniform sampler2D uFuzzAll;  // RGBA8 per cell: tail colour × coverage, coverage (all tails)
+uniform sampler2D uFuzzRest; // same, tails beyond the LOD cap
+uniform float uTailWidth;    // mean tail width, warp pitches
+uniform float uTailsDrawn;   // 1 when ribbons are drawn (3D), else 0
+uniform float uFuzzOn;       // tails shown at all
+uniform float uPxScale;      // px per world unit at distance 1 (as tails.vert)
 
 uniform int uPass;           // 0 = screen, 1 = far-field unit
 uniform int uMode;           // 0 = flat cells, 1 = silk, 2 = draft (drawing on the warps)
@@ -376,52 +382,32 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
   return o;
 }
 
-// ---------- back side: thread tails ----------
-// Where a colour patch starts or ends, the thread is cut and its tail is
-// left on the back. A row starts a patch when the cell below at the
-// segment's left end has another colour; it ends one when the cell above
-// does. Tails are drawn from the left turn, lying over the cell.
-vec3 tails(vec2 cellF, ivec2 c, uvec4 st, float xTip, vec3 thread, vec3 col, float detail) {
-  uvec4 below = c.y > 0 ? texelFetch(uState, c - ivec2(0, 1), 0) : uvec4(255u);
-  uvec4 above = c.y + 1 < int(uGrid.y) ? texelFetch(uState, c + ivec2(0, 1), 0) : uvec4(255u);
-  bool starts = below.r != st.r;
-  bool ends = above.r != st.r;
-  if (!starts && !ends) return col;
-  float pickH = uCellAspect / uPicksPerRow;
-  vec2 P = vec2(fract(cellF.x), fract(cellF.y) * uCellAspect);
-  vec3 L = gL;
-  vec3 H = normalize(L + gV);
-  for (int e = 0; e < 2; e++) {
-    if ((e == 0 && !starts) || (e == 1 && !ends)) continue;
-    // Start: first pick; end: last pick.
-    float yo = e == 0 ? 0.5 * pickH : uCellAspect - 0.5 * pickH;
-    vec2 O = vec2(xTip, yo);
-    for (int i = 0; i < 3; i++) {
-      uint seed = uint(c.y) * 977u + st.b * 131u + uint(e * 7 + i);
-      float h1 = hash2(seed, 11u), h2 = hash2(seed, 23u), h3 = hash2(seed, 37u), h4 = hash2(seed, 41u);
-      float ang = (h1 - 0.5) * 1.4;
-      vec2 d = vec2(cos(ang), sin(ang));
-      float len = min(0.3 + 0.55 * h2, (0.98 - O.x) / max(d.x, 0.2));
-      vec2 nrm = vec2(-d.y, d.x);
-      vec2 rel = P - O;
-      float t = clamp(dot(rel, d) / len, 0.0, 1.0);
-      float bend = (h3 - 0.5) * 0.25 * sin(PI * t);
-      float dist = abs(dot(rel, nrm) - bend);
-      if (dot(rel, d) < 0.0 || dot(rel, d) > len) continue;
-      float w = 0.028 + 0.012 * h4;
-      float aa = 1.0 / gPx;                 // one pixel, warp units
-      float cover = (1.0 - smoothstep(w - aa, w + aa, dist)) * detail;
-      if (cover <= 0.0) continue;
-      float across = clamp(dist / w, 0.0, 1.0) * sign(dot(rel, nrm) - bend);
-      vec3 N = toView(normalize(vec3(nrm * across * 0.9, 1.0)));
-      vec3 T = toView(vec3(d, 0.0));
-      float front = 1.0 - 0.85 * uBacklight;
-      vec3 tc = front * uLightColor * (thread * (uAmbient + max(dot(N, L), 0.0)) + uSheen * 0.4 * kk(T, H, 40.0))
-              + uBacklight * SILK_TRANS * 0.5 * thread * uBackColor;
-      col = mix(col, tc, cover * (1.0 - 0.4 * t));  // tips fray thinner
-    }
-  }
-  return col;
+// ---------- back side: fuzz of thread tails ----------
+// Tails themselves are ribbons (tails.vert), drawn from the shuttle runs.
+// Here: the tails beyond the LOD cap (uFuzzRest), and, once ribbons get
+// thinner than a pixel, all tails (uFuzzAll), as a noisy layer whose
+// density and colour come from where the tails lie (src/weave/tails.ts).
+// The fuzz textures already hold only the tails there at the current step
+// (FuzzTimeline in tails.ts), so no cell-state test here.
+vec3 fuzz(vec2 cellF, vec2 cellPx, vec3 col) {
+  vec2 uv = cellF / uGrid;
+  float wpx = uTailWidth * uPxScale / max(distance(uCamPos, vPos), 1e-3); // as tails.vert
+  float strips = smoothstep(0.3, 1.0, wpx) * uTailsDrawn;
+  vec4 all = texture(uFuzzAll, uv);
+  vec4 rest = texture(uFuzzRest, uv);
+  vec4 f = all * (1.0 - strips) + rest * strips;
+  if (f.a <= 0.0) return col;
+  // Fibre noise: short strands (8 per warp across, 3 per row along the
+  // weft), only once a pixel is smaller than a strand.
+  vec2 q = floor(cellF * vec2(8.0, 3.0));
+  float n = hash2(uint(q.x) * 7919u + 13u, uint(q.y) * 104729u + 7u);
+  float a = f.a * mix(1.0, 0.4 + 1.2 * n, 0.7 * smoothstep(4.0, 16.0, cellPx.x));
+  vec3 thread = f.rgb / f.a;
+  // Scattered fibres: half-Lambert, no sheen.
+  float front = 1.0 - 0.85 * uBacklight;
+  vec3 fc = front * uLightColor * thread * (uAmbient + 0.5 + 0.5 * gL.z) * 0.8
+          + uBacklight * 0.08 * thread * uBackColor;
+  return mix(col, fc, clamp(a, 0.0, 1.0));
 }
 
 // Does the segment containing cell cc (colour col) also turn at its left
@@ -502,7 +488,6 @@ vec3 sampleCloth(vec2 cellF, float detail) {
   }
   Shade sh = silk(cellF, pk, detail);
   vec3 col = thread * sh.A + sh.B;
-  if (backSide() && woven && endL && detail > 0.0) col = tails(cellF, c, st, pk.xL, thread, col, detail);
   return col;
 }
 
@@ -640,6 +625,7 @@ void main() {
       if (tb < 1.0) col = mix(farCloth(cellF, footprint, true), col, tb);
     }
   }
+  if (uFuzzOn > 0.5 && backSide() && insideCloth(cellF)) col = fuzz(cellF, cellPx, col);
 
   if (insideCloth(cellF)) {
     ivec2 c = ivec2(cellF);

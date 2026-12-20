@@ -253,3 +253,58 @@ Nits fixed: CHANGELOG order; `fullscreen.vert` removed; CONTRACT §6 notes that 
 Also: bare warp above the fell no longer shows moiré (unwoven cells keep the filtered average until ~10 px per warp).
 Frame time, measured in the in-app browser with `readPixels` after each render (GPU work included), Apple M3 Pro, 3840×2160 drawing buffer: fitted 9.5 ms, zoom ×5 3.3 ms, ×25 3.1 ms, grazing 3.6 ms, backlit 3.6 ms. The rAF rate in the emulated 1920×1080 viewport was not usable (the pane throttles); 60 fps on Ali's display still to be seen.
 Nits left: S2 only sees flat-bottomed pockets; `deps` is quadratic in segments per row (fine at these sizes); picking can miss the edge at bend 1 and grazing angles; far-field shading uses the cloth-centre light/view; light follows the camera (intended: 翻面 keeps the cloth lit from the viewer's side); no POM (SPEC note).
+
+## REVIEW (Phase 5) — reviewer subagent, 2026-12-20
+
+Scope: uncommitted working tree vs HEAD on v2-integration (tails.ts/test, tails.vert/frag, renderer.ts, cloth.frag, main.ts, hud.ts, craft-constants.ts, CONTRACT 2.3.0, contracts/index.ts, SPEC, README). Read only code, spec and tests. One throwaway probe test was run and deleted (no source changed).
+
+Checklist
+1. 越界: mostly pass. [nit] main.ts:198 adds `commitDrawing` to `window.kesi` (unrelated debug hook) — drop it or mention it in DONE.
+2. 契约一致性: pass with nits. `Tail` in contracts/index.ts matches CONTRACT §4.4; anchor = Segment.start for both ends (TODO: verify kept); seed = hash(seed, runId, end) as written. [nit] CONTRACT.md:15 the 2.3.0 row sits above 2.2.0 (the table is otherwise oldest first) — move it below. [nit] CONTRACT.md:15 ② says "`WeaveStats.tails` shown in the HUD", but no `WeaveStats` is built anywhere; the HUD reads `tailInfo()` in main.ts — reword or fill `WeaveStats`.
+3. 边界情况 (probe test + reading): blank 40×20 and 10×1 drawings give 1 run and 2 tails, both at warp 0; cloud 96×60 gives 46 tails, 3 at warp 0. cap 0 → no ribbons, `uTailsDrawn=0`, everything goes to the fuzz (correct); cap > count → all drawn (correct). Rebuild, cap change, mode change and reSched keep the instance and step buffers in sync (`tailData` is reset before `ensureSchedule`; `uploadTailSteps` runs from `ensureSchedule`; going back to weave re-uploads). Problems:
+   - [should] tails.ts:67 + tails.vert:59–69 — every tail points left, so tails anchored at warp 0 (every run on the left edge; with a blank drawing, all of them) hang off the cloth into the air. No cloth is there to hide them, so they show from the FRONT too. The fuzz drops that area (blank drawing: fuzz area / thread area = 0.000; cloud 0.936). Row-0 tails also sag below the bottom edge. Fix: when `warp < len`, mirror the angle into the cloth, or clamp the curve to the cloth rectangle.
+   - [should] cloth.frag:390 — the fuzz checks the cell it lies BEHIND, not the tail's run. Far away (all-tails fuzz) and for tails past the cap, a tail shows up when the cells under it are woven, before its own run exists. That contradicts README/SPEC "tails appear with their run". Fix: splat per-cell min/max step into the fuzz, or note this as a known limit.
+4. 禁止伪造: pass. Tails come from `computeRuns` → `computeTails` (two per run, checked against `runs.r0/r1` and segment starts in tails.test.ts:18–44). The old neighbour-guessed shader tails are fully removed. Fuzz density and colour are splatted from the tails. The fibre noise is a hashed modulation only (SPEC allows "带噪声").
+   - [should] main.ts:908 + renderer.ts:376–378 — unticking 显示线头 sets `uTailsDrawn=0`, which makes cloth.frag show the FULL all-tails fuzz at every distance. "Hide tails" ends up showing every tail as fuzz. Fix: pass a separate `uFuzzOn` (0 when `show` is false) and skip `fuzz()`.
+5. 常量出处: partial.
+   - [should] tails.ts:65–76 — anchor y 0.25/0.75, angle spread ±0.9 rad, "cut tails point away (left)", curl amp 0.03–0.15, freq, sag 0.15–0.6, width ±15% and lift factor are shape constants inline, not in craft-constants.ts. The file header calls them visual choices, but they carry no per-constant TODO: verify, and "point left" is a craft claim. Fix: move them to craft-constants.ts with TODO: verify, or tag each one.
+   - [nit] craft-constants.ts:154 `TAIL_CAP_DEFAULT` has no source note — mark it as a performance/LOD choice. [nit] renderer.ts `TAIL_SEG=16` duplicates `tails.vert SEG` — fine, but add an assertion or a shared define.
+6. 测试与构建: `npx tsc --noEmit` OK; `npx vitest run` 12 files, 127 tests passed; `npm run build` OK (154.31 kB JS). [nit] `tailSteps()` (main.ts:559–569) and the cap/rebuild sync are untested — move them into a pure function in tails.ts and test start = order, end = order+1.
+
+Specific checks
+- curve() (tails.vert:52–57) vs tailPoint() (tails.ts:81–88): identical term by term (curl = L·amp·(sin(2πft+φ) − sin φ), normal (−dy, dx), sag −L·sag·t²; y in physical units on both sides). surf() (tails.vert:38–50) is identical to cloth.vert:25–37. Pass.
+- Coverage handover: both sides use `smoothstep(0.3, 1.0, wpx)`, but measure wpx differently.
+  - [should] cloth.frag:392 uses `uTailWidth * cellPx.x`, where cellPx comes from screen derivatives (foreshortened). tails.vert:83–84 uses the per-tail width × `uPxScale/distance`, which is isotropic because ribbons face the camera. At oblique yaw (e.g. 70°, cos ≈ 0.34), ribbons are still fully on while the fuzz is already ~50% "all", so coverage is counted twice. Fix: compute the fuzz ramp from `uPxScale / distance(uCamPos, vPos)` (pass uPxScale to cloth.frag) with the same TAIL_WIDTH.
+  - [should] tails.frag:55 — the edge AA `1 − smoothstep(vEdge−0.75, vEdge+0.25, |s|·vEdge)` fades inside the geometry. At the 1.5 px minimum width the mean edge factor is about 0.65, so ribbons in the handover band carry about 35% less coverage than `vAlpha` (tails.vert:100) assumes, and ribbons look dimmer than the fuzz they replace. Fix: divide vAlpha by the mean edge factor, or use a ramp centred on the edge with a matching correction.
+  - The `uTailsDrawn=0` cases (cap 0, no tails, 2D) are correct apart from the show=false case above.
+- WebGL state: pass.
+  - SAMPLER_UNITS adds 6 and 8, scratch stays on 7. Fuzz textures are created and uploaded on scratch. `bindAll` binds them before any draw. Unit 8 is within the WebGL2 minimum of 16. The tail program's uPalette sits on unit 1, which is still bound at the tails draw.
+  - VAO: attributes 0–3 all have divisor 1, and positions come from gl_VertexID. That is legal in WebGL2 (the WebGL1 "one attribute with divisor 0" rule is gone), and attribute 0 is an enabled array.
+  - Blend and depthMask are restored, and the VAO is unbound. Empty instance buffers get a dummy buffer and draw nothing because `tailCount=0`.
+  - [nit] Overlapping ribbons are blended unsorted (order-dependent; negligible at 1–2 px).
+- tailSteps vs §5.1/§6: `order` holds step numbers. Start tail = order of the anchor cell, visible when stepK ≥ o, i.e. once the step is laid (cellStateAt = 1). End tail = o+1, visible once beaten. Both match the cell texture's `floor(k)`.
+  - [nit] renderer.ts:393 `v3.stepK ?? 1e30` does not catch `Infinity` (main.ts:1008 passes Infinity when finished), so `uniform1f(Infinity)` reaches GLSL. That works on real drivers but is unspecified. Use `Number.isFinite(k) ? k : 1e30`.
+- Performance:
+  - [should] main.ts:186 — `rebuildTails()` runs on every rebuild in every stage, so each draw-stage commit pays computeRuns + two full tailFuzz passes + texture uploads. Phase 4 deliberately stopped building the schedule outside weave. Fix: build tails lazily on entering the weave stage, like `ensureSchedule`.
+  - [nit] main.ts:550–551 — tailFuzz runs twice, and both passes re-run on every cap change even though `all` does not change. Fix: one pass that writes two accumulators, and cache `all` across cap changes.
+  - [nit] main.ts:543 duplicates the schedule's `computeRuns`; reuse `schedule.runs` when it exists.
+  - selectTails: O(N log N), rank via hash. Fine at 60k.
+
+**Blockers**: none.
+**Should (fix before merge)**: edge-hanging tails (tails.ts:67); show-tails toggle leaves full fuzz (renderer.ts:376); fuzz ramp uses foreshortened cellPx (cloth.frag:392); edge AA loses ~35% coverage (tails.frag:55); fuzz not gated by run step (cloth.frag:390); shape constants without provenance (tails.ts:65–76); tails rebuilt outside the weave stage (main.ts:186).
+**Not verified**: README frame time (7.5 ms / 3.1 ms); no browser was run.
+
+## DONE (Phase 5, after REVIEW) — Claude, 2026-12-20
+
+Should
+1. Tails stay on the back: `tailShape(t, aspect, bounds)` mirrors a tail that would leave the cloth (left/right, then no sag, then up/down, then shorter). Test: blank drawing (every tail at warp 0) and demo, every point inside, fuzz keeps > 99% of the thread area.
+2. 显示线头 off hides ribbons and fuzz (`uFuzzOn`).
+3. Ribbons and fuzz measure width the same way: `uPxScale / distance(camera, point)` in both shaders.
+4. Ribbon geometry is half a pixel wider and the edge ramp is centred on the intended edge, so mean coverage equals the intended width.
+5. Fuzz follows the weaving: `FuzzTimeline` keeps tails sorted by appearance step and adds or removes only those between the old and new step; the cell-state test in `fuzz()` is gone. Test: incremental equals direct splat at steps forwards and back. Steps from `tailAppearSteps` (tested).
+6. Shape constants moved to craft-constants with notes (visual choices, TODO: verify); `TAIL_CAP_DEFAULT` says it is a performance choice.
+7. Tails are built only in the weave stage (`ensureTails`); outside it only the run count (for the HUD) is computed.
+
+Nits fixed: CHANGELOG order and wording (no `WeaveStats` object yet; HUD shows runs × 2); `stepK` finite in the uniform; `TAIL_SEG` / `SEG` cross-referenced; cap changes no longer recompute the tails.
+Nits left: `commitDrawing` / `applyTailCap` on `window.kesi` (debug handle, used for browser checks); ribbons blend unsorted; `computeRuns` also runs inside the scheduler.
+Browser check (in-app browser): front view shows no tails; back shows ribbons with fibre twist; cap 150 leaves the rest as strand-like fuzz in matching colours; mid-weave shows tails only up to the fell. No GL errors. Noise drawing with 18 542 tails: 7.5 ms per frame at 1728×1670, 3.1 ms without tails.

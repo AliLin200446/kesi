@@ -228,3 +228,10 @@ Three stages: ① 画 draw (canvas on the warps, 12 shuttles, demo cloud, image 
 - P0-01: where a pick passes under a warp, the warp is drawn in front of it (occlusion swaps, not just height). Laid picks show the whole crossing; beaten picks show a short lens where the neighbouring picks close over it.
 - Region scheduling (`src/weave/schedule.ts`, `runs.ts`): greedy and deterministic, hard rules H1–H4, tolerances S1/S2 in expert → 分区推进. The four examples of REGION-SCHEDULING §6 are tests. Play / scrub / speed, 分区 vs 逐行, one caption for why the shuttle moved, progress bars for the largest regions.
 - Frame time (M3 Pro, 3840×2160 drawing buffer, GPU time measured with a readback): 9.5 ms fitted, 3–4 ms zoomed in, at a grazing angle, or backlit.
+
+#### v2 Phase 5 — thread tails on the back
+- `src/weave/tails.ts`: two tails per shuttle run (CONTRACT §4.4), anchored at the left end of the run's first and last segment. Length, direction, curl and sag come from the tail's seed (visual choices).
+- `tails.vert/frag`: one instanced silk ribbon per tail, lying just behind the cloth, depth-tested against it, at least 1.5 px wide and faded by its true width.
+- LOD (expert → 背面线头): a cap on ribbons; the tails beyond it, and all tails once ribbons are thinner than a pixel, are drawn as a fuzz layer whose density and colour are splatted from the tails themselves.
+- Tails that would leave the cloth are turned back onto it. The HUD counts runs and tails. Tails, ribbons and fuzz alike, appear with their run while weaving (the fuzz is updated incrementally per step). Tails are built only in the weave stage.
+- Frame time (noise drawing, 18 542 tails, 1728×1670 buffer): 7.5 ms with tails, 3.1 ms without.

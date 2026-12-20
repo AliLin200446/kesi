@@ -1,5 +1,9 @@
 import vert from './shaders/cloth.vert?raw';
 import clothFrag from './shaders/cloth.frag?raw';
+import tailsVert from './shaders/tails.vert?raw';
+import tailsFrag from './shaders/tails.frag?raw';
+import { TAIL_DEPTH, TAIL_WIDTH } from '../weave/craft-constants';
+import { TAIL_FLOATS } from '../weave/tails';
 import { program, texture, uniforms } from './gl';
 import type { WeaveState } from '../weave/state';
 import type { RGBAImage } from '../weave/resample';
@@ -39,7 +43,13 @@ export interface SilkParams {
 export interface View3D {
   orbit: Orbit;
   surface: Surface;
+  /** Tails appear once the weaving step reaches theirs (Infinity: all). */
+  stepK?: number;
+  showTails?: boolean;
 }
+
+/** Ribbon segments per tail: keep in step with SEG in tails.vert. */
+const TAIL_SEG = 16;
 
 /** Mesh resolution (quads per side): enough for a smooth bend. */
 const MESH_N = 96;
@@ -50,6 +60,7 @@ const FAR_SIZE = 128;
 /** Fixed texture unit per sampler uniform (see the constructor). */
 export const SAMPLER_UNITS: [string, number][] = [
   ['uState', 0], ['uPalette', 1], ['uSource', 2], ['uFarA', 3], ['uFarB', 4], ['uHilite', 5],
+  ['uFuzzAll', 6], ['uFuzzRest', 8],
 ];
 
 /** Unit used for uploads and mipmap generation, never sampled. */
@@ -68,6 +79,14 @@ export class Renderer {
   private farB: WebGLTexture;
   private farFbo: WebGLFramebuffer;
   private farDecode: number;
+  private fuzzAll: WebGLTexture;
+  private fuzzRest: WebGLTexture;
+  private tailProg: WebGLProgram;
+  private tu: Record<string, WebGLUniformLocation>;
+  private tailVao: WebGLVertexArrayObject;
+  private tailBuf: WebGLBuffer;
+  private tailStepBuf: WebGLBuffer;
+  private tailCount = 0;
   private grid: [number, number] = [1, 1];
   private cellAspect = 1;
 
@@ -114,6 +133,34 @@ export class Renderer {
     this.sourceTex = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
     this.hiliteTex = texture(gl, gl.NEAREST);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+    this.fuzzAll = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.generateMipmap(gl.TEXTURE_2D);
+    this.fuzzRest = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.generateMipmap(gl.TEXTURE_2D);
+
+    // Tail ribbons: per-instance shape (aA, aB, aC) and appearance step.
+    this.tailProg = program(gl, tailsVert, tailsFrag, 'tails');
+    this.tu = uniforms(gl, this.tailProg);
+    gl.useProgram(this.tailProg);
+    if (this.tu.uPalette) gl.uniform1i(this.tu.uPalette, 1);
+    this.tailVao = gl.createVertexArray()!;
+    gl.bindVertexArray(this.tailVao);
+    this.tailBuf = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.tailBuf);
+    for (let a = 0; a < 3; a++) {
+      gl.enableVertexAttribArray(a);
+      gl.vertexAttribPointer(a, 4, gl.FLOAT, false, TAIL_FLOATS * 4, a * 16);
+      gl.vertexAttribDivisor(a, 1);
+    }
+    this.tailStepBuf = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.tailStepBuf);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 4, 0);
+    gl.vertexAttribDivisor(3, 1);
+    gl.bindVertexArray(null);
+    gl.useProgram(this.prog);
 
     // Far-field targets: half float when renderable, else RGBA8 with a /4 encoding.
     const halfFloat = !!gl.getExtension('EXT_color_buffer_float');
@@ -162,6 +209,35 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
     gl.bindTexture(gl.TEXTURE_2D, this.hiliteTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, warps, rows, 0, gl.RED, gl.UNSIGNED_BYTE, mask);
+  }
+
+  /** Tail ribbons: TAIL_FLOATS per tail (tailInstances), and each one's appearance step. */
+  uploadTails(inst: Float32Array, steps: Float32Array): void {
+    const gl = this.gl;
+    this.tailCount = inst.length / TAIL_FLOATS;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.tailBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, inst.length ? inst : new Float32Array(TAIL_FLOATS), gl.STATIC_DRAW);
+    this.uploadTailSteps(steps);
+  }
+
+  uploadTailSteps(steps: Float32Array): void {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.tailStepBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, steps.length ? steps : new Float32Array(1), gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  }
+
+  /** Fuzz layer, RGBA8 per cell (packFuzz): all tails, and those beyond the cap. */
+  uploadFuzz(all: Uint8Array, rest: Uint8Array, warps: number, rows: number): void {
+    const gl = this.gl;
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
+    for (const [t, d] of [[this.fuzzAll, all], [this.fuzzRest, rest]] as const) {
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, warps, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   uploadSource(img: RGBAImage): void {
@@ -253,6 +329,7 @@ export class Renderer {
     // GL_INVALID_OPERATION, which silently drops the draw.
     const texOf: Record<string, WebGLTexture | null> = {
       uState: this.stateTex, uPalette: this.paletteTex, uSource: this.sourceTex, uHilite: this.hiliteTex,
+      uFuzzAll: this.fuzzAll, uFuzzRest: this.fuzzRest,
       // Pass 1 writes the far textures, so they must not be bound while it runs.
       uFarA: null, uFarB: null,
     };
@@ -296,7 +373,45 @@ export class Renderer {
     gl.uniform1f(u.uShowSlits, view.showSlits ? 1 : 0);
     gl.uniform1f(u.uSourceMix, view.sourceMix);
     gl.uniform1i(u.uHoverRow, view.hoverRow);
+    const tails = !!v3 && v3.showTails !== false && this.tailCount > 0;
+    gl.uniform1f(u.uTailWidth, TAIL_WIDTH);
+    gl.uniform1f(u.uTailsDrawn, tails ? 1 : 0);
+    gl.uniform1f(u.uFuzzOn, !!v3 && v3.showTails !== false ? 1 : 0);
+    gl.uniform1f(u.uPxScale, v3 ? height / (2 * Math.tan(v3.orbit.fov / 2)) : 1);
     gl.drawElements(gl.TRIANGLES, MESH_N * MESH_N * 6, gl.UNSIGNED_SHORT, 0);
+
+    // Tail ribbons behind the cloth: depth-tested against it, blended.
+    if (tails && v3) {
+      const t = this.tu;
+      gl.useProgram(this.tailProg);
+      gl.bindVertexArray(this.tailVao);
+      gl.uniformMatrix4fv(t.uViewProj, false, viewProj);
+      gl.uniform2f(t.uGrid, this.grid[0], this.grid[1]);
+      gl.uniform1f(t.uCellAspect, this.cellAspect);
+      gl.uniform1f(t.uBend, v3.surface.bend);
+      gl.uniform1f(t.uWave, v3.surface.wave);
+      gl.uniform3f(t.uCamPos, eye[0], eye[1], eye[2]);
+      gl.uniform1f(t.uPxScale, height / (2 * Math.tan(v3.orbit.fov / 2)));
+      const k = v3.stepK ?? Infinity;
+      gl.uniform1f(t.uStepK, Number.isFinite(k) ? k : 1e30);
+      gl.uniform1f(t.uDepth, TAIL_DEPTH);
+      gl.uniform3f(t.uLightDir, Lw[0], Lw[1], Lw[2]);
+      const li = silk.lightIntensity;
+      gl.uniform3f(t.uLightColor, li, li * 0.97, li * 0.92);
+      gl.uniform1f(t.uAmbient, silk.ambient);
+      gl.uniform1f(t.uSheen, silk.sheen);
+      gl.uniform1f(t.uBacklight, silk.backlight);
+      const bi = silk.backIntensity;
+      gl.uniform3f(t.uBackColor, bi, bi * 0.93, bi * 0.8);
+      gl.uniform1f(t.uExposure, silk.exposure);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (TAIL_SEG + 1) * 2, this.tailCount);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.bindVertexArray(null);
+    }
     gl.disable(gl.DEPTH_TEST);
   }
 }

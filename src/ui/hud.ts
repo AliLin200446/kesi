@@ -8,7 +8,7 @@ const $ = (id: string) => document.getElementById(id)!;
 export const TECH_NAMES: Record<number, string> = { 0: '平缂 flat', 1: '勾 outline', 2: '戗 qiang', 4: '掼 guan' };
 
 /** Counts as SPEC §6.6 defines them: picks, segments and rows are kept apart; no times or lengths. */
-export function renderStats(b: DrawingBuild, slitMinRun: number): void {
+export function renderStats(b: DrawingBuild, slitMinRun: number, tails?: { runs: number; tails: number; drawn: number } | null): void {
   const { state: s, counts: c } = b;
   const pending = b.pending.regions.length + b.pending.boundaries.length;
   const tech = [
@@ -22,6 +22,7 @@ export function renderStats(b: DrawingBuild, slitMinRun: number): void {
     `<span class="zh">引纬</span> picks <b>${c.picks.toLocaleString()}</b>   segments <b>${c.segments.toLocaleString()}</b>`,
     `<span class="zh">缝</span> slits <b>${c.slits}</b>${slitMinRun > 1 ? ` (≥ ${slitMinRun} rows)` : ''}   cells <b>${c.slitCells}</b>   longest <b>${c.longestSlit}</b> rows`,
     c.joins ? `<span class="zh">搭梭</span> joins <b>${c.joins}</b>` : '',
+    tails ? `<span class="zh">梭子段</span> runs <b>${tails.runs.toLocaleString()}</b>   <span class="zh">线头</span> tails <b>${tails.tails.toLocaleString()}</b>${tails.drawn < tails.tails ? ` (${tails.drawn.toLocaleString()} drawn, rest as fuzz)` : ''}` : '',
     tech.length ? `${tech.join('   ')}  cells` : '',
     c.qiangNoTeeth.length ? `<span class="zh">戗</span> ${c.qiangNoTeeth.length} horizontal boundary(ies): no vertical edge for teeth` : '',
     pending ? `<span class="zh">待织</span> ${pending} technique(s) recorded, not woven yet` : '',
