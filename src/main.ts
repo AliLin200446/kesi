@@ -13,7 +13,7 @@ import { buildSchedule, writeStepStates, type ScheduleResult } from './weave/sch
 import { renderSchedule, renderStepCaption } from './ui/schedule-hud';
 import { attachImageDrop, pickImage } from './interact/image-input';
 import { Renderer, type SilkParams, type ViewOptions } from './render/renderer';
-import { DrawPanel, type DrawUI } from './ui/draw-panel';
+import { BRUSH_DEFAULT, DrawPanel, TOOLS, type DrawUI } from './ui/draw-panel';
 import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
 import { CARDS, TechniqueGrid, type CardDef } from './ui/technique-grid';
 import { markSelection, pickAt, sameSelection, type Selection } from './interact/pick';
@@ -36,7 +36,7 @@ import {
   MAX_ROWS,
   MAX_WARPS,
   OUTLINE_WIDTH_DEFAULT,
-  PICKS_PER_ROW_DEFAULT,
+  VISUAL_WEFTS_PER_ROW,
   QIANG_BAND_WIDTH_DEFAULT,
   QIANG_TOOTH_LENGTH_DEFAULT,
   ROW_RATIO_DEFAULT,
@@ -44,7 +44,7 @@ import {
   SLIT_WIDTH_DEFAULT,
   WARP_COLOR_SRGB,
 } from './weave/craft-constants';
-import { createDrawing, demoCloud, drawingFromImage, floodFill, paintDisc, strokeCells } from './weave/drawing';
+import { createDrawing, demoCloud, drawingFromImage, floodFill, floodMask, paintBrush, paintStroke } from './weave/drawing';
 import { computeRegions } from './weave/regions';
 import { guanDefaultColors } from './weave/guan';
 import { gridSize, type RGBAImage } from './weave/resample';
@@ -89,9 +89,9 @@ const silk: SilkParams = {
   sheen: 0.6,
   sheenShift: 0.35,
   exposure: 1.0,
-  picksPerRow: PICKS_PER_ROW_DEFAULT,
-  fibers: 9,
-  relief: 0.8,
+  picksPerRow: VISUAL_WEFTS_PER_ROW, // visual only; counts use PICKS_PER_ROW_DEFAULT
+  fibers: 5,
+  relief: 0.3, // 37.5% of the Phase 6 relief (0.8): a tight, smooth face
   weftFill: 0.96,
   twist: 6,
   dyeJitter: 0.08,
@@ -102,12 +102,20 @@ const silk: SilkParams = {
 };
 const toggles = { backlit: false, flipped: false };
 const anim = { autoRotate: false, rotateSpeed: 12 };
-const draw: DrawUI = { tool: 'brush', brush: 2, color: 1 };
+const draw: DrawUI = { tool: 'brush', brush: BRUSH_DEFAULT, color: 1 };
+// Draw-stage pointer state (declared early: updateCursor runs during start-up).
+const toolHint = document.getElementById('tool-hint')!;
+const brushCursor = document.getElementById('brush-cursor')!;
+let lastPointer: { x: number; y: number; inside: boolean } | null = null;
+let hoverCell: { w: number; r: number } | null = null;
+let fillHover = -1; // cell index the fill preview was computed for
+let space = false;
+let altWheel = 0; // accumulated ⌥-scroll for brush size
 
 const cam: Camera = { cx: 0, cy: 0, scale: 1 };
-// Weave stage: 3D orbit over a gently bent cloth (SPEC §8.1).
+// Weave stage: 3D orbit over the cloth, flat by default (SPEC §8.1).
 const orbit: Orbit = { yaw: 0, pitch: 0, dist: 100, tx: 0, ty: 0, tz: 0, fov: 0.5 };
-const shape = { bend: 0.22, wave: 0.35 };
+const shape = { bend: 0, wave: 0 }; // the cloth is stretched flat on the loom
 const surface = (): Surface => ({ width: drawing.warps, height: drawing.rows * drawing.cellAspect, bend: shape.bend, wave: shape.wave });
 const fitOrbitNow = (): Orbit => {
   const d = window.devicePixelRatio || 1;
@@ -274,6 +282,19 @@ function cellAt(e: PointerEvent | MouseEvent): { w: number; r: number; fx: numbe
   if (w < 0 || r < 0 || w >= drawing.warps || r >= drawing.rows) return null;
   return { w, r, fx: x - w, fy: yr - r };
 }
+/** Pointer in cell units (warps, rows), fractional and not clamped: 2D stages only. */
+function cellPos(e: PointerEvent | MouseEvent): [number, number] {
+  const dpr = window.devicePixelRatio || 1;
+  // From client coordinates: coalesced events need not carry offsetX.
+  const rc = canvas.getBoundingClientRect();
+  const [x, y] = screenToCloth(cam, (e.clientX - rc.left) * dpr, (e.clientY - rc.top) * dpr, canvas.width, canvas.height);
+  return [x, y / drawing.cellAspect];
+}
+/** Is a brush stamp at (x, y) close enough to the grid to paint anything? */
+function stampTouches(x: number, y: number): boolean {
+  const rad = Math.max(0.5, draw.brush / 2);
+  return x > -rad && x < drawing.warps + rad && y > -rad / drawing.cellAspect && y < drawing.rows + rad / drawing.cellAspect;
+}
 
 /** Region under the pointer, or a boundary when the pointer is near a cell edge between regions. */
 function pick(e: PointerEvent | MouseEvent): Selection {
@@ -291,6 +312,11 @@ function uploadHilite(): void {
   }
   renderer.uploadHilite(mask, drawing.warps, drawing.rows);
   dirty = true;
+  // A rebuild (undo, redo, fill) cleared the mask: redraw the fill preview.
+  if (stage === 'draw' && fillHover !== -1) {
+    fillHover = -1;
+    updateFillPreview();
+  }
 }
 
 // ---- Techniques ----
@@ -409,6 +435,7 @@ const drawPanel = new DrawPanel(left, draw, {
       if (drawing.palette[i * 3] === rgb[0] && drawing.palette[i * 3 + 1] === rgb[1] && drawing.palette[i * 3 + 2] === rgb[2]) {
         draw.color = i;
         drawPanel.sync();
+        updateCursor();
         return;
       }
     }
@@ -495,7 +522,7 @@ const grid = new TechniqueGrid(left, {
 const weavePanel = document.createElement('section');
 weavePanel.className = 'panel weave';
 weavePanel.innerHTML = `
-  <p class="hint"><span class="zh">通经断纬：每块颜色各用一梭，交界处留下缝。</span><span class="en">Continuous warp, discontinuous weft: one shuttle per colour, slits where colours meet.</span></p>
+  <p class="hint"><span class="zh">通经断纬：每块颜色各用一梭，交界处留下缝。</span><span class="en">Continuous warp, discontinuous weft: one shuttle per colour block, slits where colours meet.</span></p>
   <div class="row col">
     <button data-t="backlit">逆光 hold to the light</button>
     <button data-t="flipped">翻面 turn over</button>
@@ -856,7 +883,44 @@ function setStage(s: Stage): void {
   dirty = true;
 }
 function updateCursor(): void {
-  canvas.dataset.cursor = stage === 'draw' ? draw.tool : stage === 'tech' ? 'pick' : 'grab';
+  canvas.dataset.cursor = stage === 'draw' ? (draw.tool === 'brush' || draw.tool === 'eraser' ? 'paint' : draw.tool) : stage === 'tech' ? 'pick' : 'grab';
+  toolHint.textContent = TOOLS.find((t) => t.id === draw.tool)!.hint;
+  updateBrushCursor();
+  updateFillPreview();
+}
+
+// ---- Brush cursor and fill preview (draw stage) ----
+function updateBrushCursor(): void {
+  const show = stage === 'draw' && !space && lastPointer?.inside && (draw.tool === 'brush' || draw.tool === 'eraser');
+  brushCursor.style.display = show ? 'block' : 'none';
+  if (!show || !lastPointer) return;
+  const dpr = window.devicePixelRatio || 1;
+  const d = Math.max(4, (draw.brush * cam.scale) / dpr);
+  const ci = draw.tool === 'eraser' ? 0 : draw.color;
+  const p = drawing.palette;
+  brushCursor.style.width = brushCursor.style.height = `${d}px`;
+  brushCursor.style.left = `${lastPointer.x}px`;
+  brushCursor.style.top = `${lastPointer.y}px`;
+  brushCursor.style.color = `rgb(${p[ci * 3]},${p[ci * 3 + 1]},${p[ci * 3 + 2]})`;
+  brushCursor.style.background = draw.tool === 'eraser' ? 'rgba(255,255,255,0.12)' : 'transparent';
+}
+function updateFillPreview(c: { w: number; r: number } | null = lastPointer?.inside ? hoverCell : null): void {
+  const want = stage === 'draw' && !space && draw.tool === 'fill' && !!c;
+  const idx = want && c ? c.r * drawing.warps + c.w : -1;
+  if (!want) {
+    if (fillHover !== -1) {
+      fillHover = -1;
+      view.fillPreview = -1;
+      uploadHilite();
+    }
+    return;
+  }
+  fillHover = idx;
+  const { mask } = floodMask(drawing, c!.w, c!.r, draw.color);
+  for (let i = 0; i < mask.length; i++) mask[i] *= 64;
+  view.fillPreview = draw.color;
+  renderer.uploadHilite(mask, drawing.warps, drawing.rows);
+  dirty = true;
 }
 
 // ---- Image drafts ----
@@ -874,16 +938,15 @@ function useImage(img: RGBAImage, name: string): void {
 attachImageDrop(document.getElementById('drop')!, useImage, toast);
 
 // ---- Pointer ----
-let space = false;
-let stroke: { snap: Snap; w: number; r: number } | null = null;
+let stroke: { snap: Snap; x: number; y: number } | null = null;
 let down: { x: number; y: number } | null = null;
 
 attachCameraControls(canvas, cam, fit, () => (dirty = true), (e) => stage !== 'draw' || space || e.button !== 0, () => stage !== 'weave');
 attachOrbitControls(canvas, orbit, surface, fitOrbitNow, () => stage === 'weave', () => (dirty = true));
 
-function applyTool(w: number, r: number): void {
+function applyTool(x: number, y: number): void {
   const color = draw.tool === 'eraser' ? 0 : draw.color;
-  paintDisc(drawing, w, r, draw.brush - 1, color);
+  paintBrush(drawing, x, y, draw.brush, color);
 }
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || space) return;
@@ -892,6 +955,14 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (stage !== 'draw') return;
+  const [px, py] = cellPos(e);
+  if ((draw.tool === 'brush' || draw.tool === 'eraser') && stampTouches(px, py)) {
+    canvas.setPointerCapture(e.pointerId);
+    stroke = { snap: snap(), x: px, y: py };
+    applyTool(px, py);
+    uploadDraftCells();
+    return;
+  }
   const c = cellAt(e);
   if (!c) return;
   const i = c.r * drawing.warps + c.w;
@@ -907,21 +978,51 @@ canvas.addEventListener('pointerdown', (e) => {
     if (floodFill(drawing, c.w, c.r, draw.color)) {
       pushUndo(s);
       commitDrawing();
+      updateFillPreview(c);
     }
     return;
   }
-  canvas.setPointerCapture(e.pointerId);
-  stroke = { snap: snap(), w: c.w, r: c.r };
-  applyTool(c.w, c.r);
-  uploadDraftCells();
 });
+// The brush circle follows zoom (this runs after the camera's own wheel handler).
+canvas.addEventListener('wheel', () => updateBrushCursor());
+canvas.addEventListener('dblclick', () => updateBrushCursor()); // after the camera's fit
+// Brush size: ⌥ / Alt + wheel (capture, before the zoom handler).
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    if (stage !== 'draw' || !e.altKey) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    // Trackpads send many small events: one step per ~40 px of scroll.
+    const d = e.deltaMode === 1 ? (e.deltaY || e.deltaX) * 40 : e.deltaY || e.deltaX;
+    altWheel += d;
+    while (Math.abs(altWheel) >= 40) {
+      const n = Math.sign(altWheel);
+      altWheel -= n * 40;
+      drawPanel.nudgeBrush(-n);
+    }
+  },
+  { capture: true, passive: false },
+);
 canvas.addEventListener('pointermove', (e) => {
   const c = cellAt(e);
-  if (stroke && c) {
-    // Fill the gap between pointer events so fast strokes stay continuous.
-    for (const [w, r] of strokeCells(stroke.w, stroke.r, c.w, c.r)) applyTool(w, r);
-    stroke.w = c.w;
-    stroke.r = c.r;
+  if (stage === 'draw') {
+    lastPointer = { x: e.clientX, y: e.clientY, inside: !!c || !!stroke };
+    hoverCell = c ? { w: c.w, r: c.r } : null;
+    updateBrushCursor();
+    const idx = c ? c.r * drawing.warps + c.w : -1;
+    if (draw.tool === 'fill' && idx !== fillHover && !stroke) updateFillPreview(c);
+  }
+  if (stroke) {
+    // Every sample the browser coalesced into this event, joined by
+    // overlapping stamps, so fast strokes never break.
+    const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+    for (const ev of evs.length ? evs : [e]) {
+      const [x, y] = cellPos(ev);
+      paintStroke(drawing, stroke.x, stroke.y, x, y, draw.brush, draw.tool === 'eraser' ? 0 : draw.color, stampTouches);
+      stroke.x = x;
+      stroke.y = y;
+    }
     uploadDraftCells();
   }
   if (stage === 'tech' && !down) {
@@ -963,6 +1064,9 @@ canvas.addEventListener('pointercancel', () => {
 });
 canvas.addEventListener('pointerleave', () => {
   renderHover(null, -1, -1);
+  if (lastPointer) lastPointer.inside = false;
+  updateBrushCursor();
+  if (!stroke) updateFillPreview(null);
   if (hover) {
     hover = null;
     uploadHilite();
@@ -984,6 +1088,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === ' ') {
     space = true;
     canvas.dataset.cursor = 'grab';
+    updateBrushCursor();
+    updateFillPreview(null);
     e.preventDefault();
     return;
   }
@@ -998,12 +1104,13 @@ window.addEventListener('keydown', (e) => {
   if (stage === 'draw') {
     const k = e.key.toLowerCase();
     if (k === 'b') drawPanel.setTool('brush');
-    if (k === 'f') drawPanel.setTool('fill');
+    if (k === 'g') drawPanel.setTool('fill');
     if (k === 'e') drawPanel.setTool('eraser');
     if (k === 'i') drawPanel.setTool('eyedropper');
     if (e.key === '[' || e.key === ']') {
-      draw.brush = Math.min(5, Math.max(1, draw.brush + (e.key === ']' ? 1 : -1)));
-      drawPanel.sync();
+      // Bigger brushes step faster.
+      const step = draw.brush >= 20 ? 4 : draw.brush >= 10 ? 2 : 1;
+      drawPanel.nudgeBrush(e.key === ']' ? step : -step);
     }
   }
 });
@@ -1077,7 +1184,7 @@ fLight.add(silk, 'sheenShift', 0, 1, 0.01).name('瓣距 sheen shift').onChange(r
 fLight.add(silk, 'exposure', 0.2, 3, 0.01).name('曝光 exposure').onChange(redraw);
 fLight.add(silk, 'backIntensity', 0.2, 6, 0.01).name('背光强度 back light').onChange(redraw);
 const fThread = gui.addFolder('丝线 thread');
-fThread.add(silk, 'picksPerRow', 1, 4, 1).name('每行纬数 picks/row').onChange(redraw);
+fThread.add(silk, 'picksPerRow', 2, 8, 2).name('每格细纬 fine wefts/row (look only)').onChange(redraw);
 fThread.add(silk, 'fibers', 3, 24, 1).name('丝数 filaments').onChange(redraw);
 fThread.add(silk, 'relief', 0.1, 2, 0.01).name('起伏 relief').onChange(redraw);
 fThread.add(silk, 'weftFill', 0.7, 1, 0.01).name('纬满 weft fill').onChange(redraw);
@@ -1093,6 +1200,7 @@ for (const f of [fEdge, fTech, fCanvas, fView, fTails, fSched, fLight, fThread])
 
 // ---- Boot ----
 function resize(): void {
+  queueMicrotask(() => updateBrushCursor()); // the brush circle follows the new scale
   if (exporting) return;
   const dpr = window.devicePixelRatio || 1;
   const w = Math.round(canvas.clientWidth * dpr);

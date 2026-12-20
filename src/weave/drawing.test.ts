@@ -248,3 +248,52 @@ describe('review fixes (phase 2)', () => {
     expect(strokeCells(2, 2, 2, 2)).toEqual([]);
   });
 });
+
+describe('brush, stroke and fill preview (Phase 7a)', () => {
+  it('paintBrush: size 1 paints exactly the cell under the point; size grows the disc', async () => {
+    const { paintBrush } = await import('./drawing');
+    const d = createDrawing(40, 40);
+    expect(paintBrush(d, 10.3, 10.7, 1, 2)).toBe(1);
+    expect(d.cells[10 * 40 + 10]).toBe(2);
+    const e = createDrawing(60, 60);
+    const n6 = paintBrush(e, 30, 30, 6, 3);
+    const f = createDrawing(60, 60);
+    const n12 = paintBrush(f, 30, 30, 12, 3);
+    expect(n12).toBeGreaterThan(3 * n6);
+    // Round in physical units: about as many warps across as rows × cellAspect up.
+    let wMin = 99, wMax = -1, rMin = 99, rMax = -1;
+    f.cells.forEach((v, i) => {
+      if (v !== 3) return;
+      const w = i % 60, r = Math.floor(i / 60);
+      wMin = Math.min(wMin, w); wMax = Math.max(wMax, w); rMin = Math.min(rMin, r); rMax = Math.max(rMax, r);
+    });
+    expect(wMax - wMin + 1).toBe(12);
+    expect(Math.abs((rMax - rMin + 1) * f.cellAspect - 12)).toBeLessThan(2);
+  });
+  it('strokeStamps: a fast diagonal leaves no gap, even with a 1-cell brush', async () => {
+    const { paintBrush, paintStroke, strokeStamps } = await import('./drawing');
+    const d = createDrawing(100, 60);
+    paintBrush(d, 2.5, 2.5, 1, 1);
+    paintStroke(d, 2.5, 2.5, 90.2, 47.9, 1, 1);
+    // 4-connected path from start to end through painted cells.
+    const seen = new Uint8Array(d.cells.length), q = [2 * 100 + 2];
+    seen[q[0]] = 1;
+    while (q.length) {
+      const i = q.pop()!, w = i % 100;
+      for (const j of [w > 0 ? i - 1 : -1, w < 99 ? i + 1 : -1, i - 100, i + 100])
+        if (j >= 0 && j < d.cells.length && !seen[j] && d.cells[j] === 1) { seen[j] = 1; q.push(j); }
+    }
+    expect(seen[47 * 100 + 90]).toBe(1);
+    expect(strokeStamps(3, 3, 3, 3, 6, d.cellAspect)).toEqual([]);
+  });
+  it('floodMask marks exactly what floodFill changes, without changing anything', async () => {
+    const { floodMask } = await import('./drawing');
+    const d = demoCloud(60, 40);
+    const before = d.cells.slice();
+    const { mask, count } = floodMask(d, 1, 1, 3);
+    expect(d.cells).toEqual(before);
+    const e = { ...d, cells: d.cells.slice() };
+    expect(floodFill(e, 1, 1, 3)).toBe(count);
+    e.cells.forEach((v, i) => expect(v !== before[i]).toBe(mask[i] === 1));
+  });
+});

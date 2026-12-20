@@ -61,6 +61,16 @@ export const WARPS_PER_CM = 24;
 export const PICKS_PER_ROW_DEFAULT = 2;
 
 /**
+ * Fine wefts drawn per design row, for the look only (Phase 7a, B1). Real
+ * kesi packs many fine picks into what the drawing shows as one cell; one
+ * thick tube per row read as "rebar". Rendering only: WeaveState, the
+ * contract and every count (picks = segments × PICKS_PER_ROW_DEFAULT) are
+ * unchanged. Even, so picks pair into round trips inside a row.
+ * Visual choice, not measured. TODO: verify against a real picks-per-cm.
+ */
+export const VISUAL_WEFTS_PER_ROW = 6;
+
+/**
  * Raw (undegummed) silk warp colour, sRGB. Off-white, slightly yellow.
  * TODO: verify; chosen by eye.
  */

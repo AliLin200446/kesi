@@ -16,6 +16,8 @@ export interface ViewOptions {
   showSlits: boolean;
   sourceMix: number;
   hoverRow: number;
+  /** Draw stage: palette index the fill preview shows (hilite value 64), -1 none. */
+  fillPreview?: number;
 }
 
 export interface SilkParams {
@@ -373,6 +375,7 @@ export class Renderer {
     gl.uniform1f(u.uShowSlits, view.showSlits ? 1 : 0);
     gl.uniform1f(u.uSourceMix, view.sourceMix);
     gl.uniform1i(u.uHoverRow, view.hoverRow);
+    gl.uniform1i(u.uFillIdx, view.fillPreview ?? -1);
     const tails = !!v3 && v3.showTails !== false && this.tailCount > 0;
     gl.uniform1f(u.uTailWidth, TAIL_WIDTH);
     gl.uniform1f(u.uTailsDrawn, tails ? 1 : 0);

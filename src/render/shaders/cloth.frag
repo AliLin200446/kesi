@@ -71,6 +71,7 @@ uniform float uShowGrid;
 uniform float uShowSlits;
 uniform float uSourceMix;
 uniform int uHoverRow;
+uniform int uFillIdx;          // draw stage: fill preview colour (hilite 0.25), -1 none
 
 in vec2 vCell;
 in vec3 vPos;
@@ -195,8 +196,10 @@ int turnLeft(int k, int ppr) {
 // pick height, so the warp shows between picks. Visual choice, not measured.
 const uint CELL_LAID = 1u;
 const float LAID_FILL = 0.55;
-const float UNDER_SHOW_BEATEN = 0.18;  // P0-01, see silk()
+const float UNDER_SHOW_BEATEN = 0.12;  // P0-01, see silk(); smaller since Phase 7a's fine wefts
 float gFill = 1.0;   // set per sample in sampleCloth
+uint gSeg = 0u;
+float gIrreg = 1.0; // 0 in the far-field unit pass: its two picks must give the average weft, not two random ones      // segment index of the sample (one shuttle pass): seeds per-weft irregularity
 
 // ---------- silk ----------
 struct Shade { vec3 A; vec3 B; };
@@ -240,9 +243,18 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
   float und = 0.8 + 0.2 * cos(phase);
   float dund = -0.2 * PI * sin(phase);
 
+  // Each fine weft is its own length of reeled silk: thickness ±10 %,
+  // height ±15 %, and a small dye difference. Visual choices, TODO: verify.
+  uint pid = uint(pick) * 2654435761u;
+  float jThick = hash2(pid, gSeg + 11u) - 0.5;
+  float jHeight = hash2(pid, gSeg + 23u) - 0.5;
+  float jVal = hash2(pid, gSeg + 37u) - 0.5;
+  float jHue = hash2(pid, gSeg + 41u) - 0.5;
+  float jFuzz = hash2(pid, gSeg + 53u);
+
   // --- weft tube: find the across-coordinate a in [-1, 1] ---
-  float rz = uRelief * 0.5 * pickH;
-  float tr = 0.5 * pickH * uWeftFill * gFill;  // tube half-width
+  float rz = uRelief * 0.5 * pickH * (1.0 + 0.3 * jHeight * gIrreg);
+  float tr = 0.5 * pickH * uWeftFill * gFill * (1.0 + 0.2 * jThick * gIrreg);  // tube half-width
   float Rc = 0.5 * pickH;                     // U-turn centre-line radius
   bool inWeft = pk.weft && fx >= pk.xL && fx <= pk.xR;
   // Direction of travel: even picks go right, odd picks come back left.
@@ -253,6 +265,7 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
   vec2 gdir = vec2(0.0, dir);                 // direction of increasing a
   vec2 t2 = vec2(dir, 0.0);                     // along the thread
 
+  bool straight = true;  // not in a turn: the tube runs on beside its neighbours
   if (inWeft) {
     float split = pk.endL != END_NONE && pk.endR != END_NONE ? 0.5 * (pk.xL + pk.xR)
                 : pk.endR != END_NONE ? -1.0 : 2.0;
@@ -262,6 +275,7 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
     if (end == END_CAP) {
       float cx = tip - dirX * tr;
       if ((fx - cx) * dirX > 0.0) {
+        straight = false;
         float sy = y >= 0.0 ? 1.0 : -1.0;
         vec2 q = vec2(fx - cx, y);
         float r = length(q);
@@ -273,6 +287,7 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
       float ys = end == END_U_UP ? Rc : -Rc;  // seam with the partner pick
       float cx = tip - dirX * (Rc + tr);
       if ((fx - cx) * dirX > 0.0) {
+        straight = false;
         // The outer edge of the U is one edge of the thread: a = -1 when
         // the lower pick travels right (right-hand turns), +1 otherwise.
         float lowerPick = end == END_U_UP ? pick : pick - 1.0;
@@ -286,6 +301,9 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
       }
     }
   }
+  // Beaten, the fine wefts are packed: along a straight run each touches the
+  // next, so the seam between two is a soft crease, never open to the loom.
+  if (inWeft && straight && gFill > 0.99) a = clamp(a, -0.88, 0.88);
   float prof2 = 1.0 - a * a;
   float prof = sqrt(max(prof2, 0.0));
   float profC = max(prof, 0.08);
@@ -306,6 +324,8 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
   // --- warp: thin cylinder, sits lower than the weft crown ---
   float ds = s - floor(s + 0.5);
   float wq = 1.0 - (ds * ds) / (WARP_R * WARP_R);
+  // Warp bumps scale with the fine weft (smaller than Phase 6): tried at
+  // Phase 6 size, the crossings read as dark basket-weave patches.
   float rwz = pk.weft ? 0.24 * rz : 0.5 * rz;
   float hWarp = wq > 0.0 ? rwz * sqrt(wq) : -1.0;
 
@@ -338,7 +358,8 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
     float dHdx = -rwo * (ds / (WARP_R * WARP_R)) / max(sqrt(wq), 0.12);
     float dHdy = rwo * (y / max(showY * showY, 1e-4)) * (-1.0) / max(lens, 0.15);
     vec3 N = toView(normalize(vec3(-dHdx, -dHdy * 0.35, 1.0)));
-    float ao = mix(0.55, 0.85, loose) * mix(0.35, 1.0, lens);
+    // Light, not a hole: the warp is raw silk lying just under the surface.
+    float ao = mix(0.78, 0.88, loose) * mix(0.65, 1.0, lens);
     o.A = vec3(0.0);
     o.B = front * uWarpColor * uLightColor * ao * (uAmbient + max(dot(N, L), 0.0))
         + uBacklight * 0.18 * (1.0 - 0.6 * sqrt(wq)) * uWarpColor * uBackColor;
@@ -350,23 +371,39 @@ Shade silk(vec2 cellF, Pick pk, float detail) {
     T = normalize(T - N * dot(T, N));
     N = toView(N);
     T = toView(T);
-    float ao = mix(0.45, 1.0, prof) * mix(0.82, 1.0, und);
+    float ao = mix(0.62, 1.0, prof) * mix(0.88, 1.0, und);
     float nl = dot(N, L);
-    float diff = max(nl, 0.0);
-    float shadow = smoothstep(-0.15, 0.25, nl);
-    // Two lobes (triangular silk cross-section): a sharp half-tinted
-    // primary and a thread-coloured secondary shifted along the normal.
+    // Wrap lighting: light reaches round the soft, translucent fibres, so
+    // the side away from the light is not dead. WRAP is a visual choice.
+    const float WRAP = 0.45;
+    float diff = max((nl + WRAP) / (1.0 + WRAP), 0.0);
+    float shadow = smoothstep(-0.35, 0.2, nl);
+    // Two Kajiya-Kay lobes (triangular silk cross-section), both wide and
+    // soft: a half-tinted primary and a thread-coloured secondary shifted
+    // along the normal. Low exponents give the broad band that flows along
+    // the weft as the view moves. Exponents are visual choices.
     float jit = (fh - 0.5) * 0.25 * detail;
     vec3 T1 = normalize(T + N * (-0.35 * uSheenShift + jit));
     vec3 T2 = normalize(T + N * (uSheenShift + jit));
-    float s1 = kk(T1, H, 220.0) * shadow;
-    float s2 = kk(T2, H, 28.0) * shadow;
+    float s1 = kk(T1, H, 48.0) * shadow;
+    float s2 = kk(T2, H, 10.0) * shadow;
     float aoS = sqrt(ao);
+    // Grazing sheen: a faint lift where the face turns away from the eye.
+    float NV = max(dot(N, V), 0.0);
+    float graze = pow(1.0 - NV, 4.0) * smoothstep(-0.2, 0.3, nl);
+    // Dye difference between fine wefts (value and a slight hue lean).
+    // 1.5 and 0.6 are visual choices, TODO: verify against dyed silk.
+    vec3 dye = (1.0 + 1.5 * uDyeJitter * jVal * gIrreg) * (1.0 + 0.6 * uDyeJitter * jHue * gIrreg * vec3(1.0, 0.0, -1.0));
     // Backlight: silk is translucent, most at the thin edges of a pick.
     float trans = SILK_TRANS * exp(-2.2 * prof * und) * fiberTone;
-    o.A = front * uLightColor * (fiberTone * ao * (uAmbient + diff) + uSheen * aoS * (0.5 * s1 + 0.5 * s2))
+    o.A = front * uLightColor * (dye * fiberTone * ao * (uAmbient + diff) + uSheen * aoS * (0.32 * s1 + 0.45 * s2) + 0.25 * uSheen * graze)
         + uBacklight * trans * uBackColor;
-    o.B = front * uLightColor * uSheen * aoS * 0.5 * s1;
+    o.B = front * uLightColor * uSheen * (aoS * 0.3 * s1 + 0.08 * graze);
+    // A few stray fibres catch the light at a weft's edge (毛羽): short
+    // broken glints, not a stripe. 0.93 / 0.03 / 0.6 warps: visual, TODO: verify.
+    float glint = step(0.8, hash2(pid + uint(floor(cellF.x / 0.6)), gSeg + 61u));
+    float halo = step(0.93, jFuzz) * glint * smoothstep(0.75, 1.0, abs(a)) * detail * gIrreg;
+    o.B += front * uLightColor * 0.03 * halo;
   } else if (hWarp > 0.0) {
     // Raw silk: matte, cylindrical along y.
     float dHdx = -rwz * (ds / (WARP_R * WARP_R)) / max(sqrt(wq), 0.12);
@@ -434,11 +471,15 @@ vec3 sampleCloth(vec2 cellF, float detail) {
   uvec4 sr = c.x + 1 < W ? texelFetch(uState, c + ivec2(1, 0), 0) : uvec4(255u, 0u, 0u, 0u);
   bool woven = st.a != 0u;
   gFill = st.a == CELL_LAID ? LAID_FILL : 1.0;
+  gSeg = st.b;
   bool endL = sl.a == 0u || sl.r != st.r;
   bool endR = sr.a == 0u || sr.r != st.r;
   int ppr = int(uPicksPerRow);
   int k = int(fract(cellF.y) * uPicksPerRow);
   bool even = k % 2 == 0;
+  // A join (搭梭) crosses once per design row, as WeaveState records it: on
+  // the first fine weft only, whatever the visual wefts per row.
+  bool cross = k == 0;
   float fx = fract(cellF.x);
   float halfSlit = 0.5 * uSlitWidth;
   float halfClosed = 0.5 * CLOSED_GAP;
@@ -451,7 +492,7 @@ vec3 sampleCloth(vec2 cellF, float detail) {
     // Every colour boundary in a row is a physical slit unless a join closes
     // it (SPEC §6.3): there is no "short boundary packed tight" case.
     bool slit = (st.g & FLAG_SLIT_RIGHT) != 0u || !join;
-    if (!(join && even)) {                   // even picks of a join cross over
+    if (!(join && cross)) {                  // the crossing pick of a join
       pk.xR = selv ? wrapTip : 1.0 - (slit ? halfSlit : halfClosed);
       pk.endR = join ? END_CAP : turnRight(k, ppr);
       pk.gapR = selv ? GAP_OPEN : slit ? GAP_SLIT : GAP_CLOSED;
@@ -461,13 +502,14 @@ vec3 sampleCloth(vec2 cellF, float detail) {
     bool selv = sl.a == 0u;
     bool join = (st.g & FLAG_JOIN_LEFT) != 0u;
     bool slit = (st.g & FLAG_SLIT_LEFT) != 0u || !join;
-    if (join && even) {
+    if (join && cross) {
       // 搭梭: the left colour wraps this cell's warp on this pick.
       if (fx < wrapTip + halfClosed) {
         Pick ip = continuing(true);
         ip.xR = wrapTip;
         ip.endR = END_CAP;
         ip.gapR = GAP_CLOSED;
+        gSeg = sl.b; // the left colour's thread
         Shade sh = silk(cellF, ip, detail);
         return threadColor(sl, c.y) * sh.A + sh.B;
       }
@@ -536,6 +578,17 @@ float hl(ivec2 c) {
 vec3 hilite(vec3 col, ivec2 c, vec2 f, vec2 cellPx) {
   float h = hl(c);
   if (h <= 0.0) return col;
+  if (uFillIdx >= 0 && h < 0.4) {
+    // Fill preview: the area the bucket would fill, in its colour, outlined.
+    vec3 fc = texelFetch(uPalette, ivec2(uFillIdx, 0), 0).rgb;
+    col = mix(col, fc, 0.6);
+    float e = 0.0, lw = 1.5;
+    if (hl(c - ivec2(1, 0)) < h) e = max(e, 1.0 - smoothstep(lw - 1.0, lw, f.x * cellPx.x));
+    if (hl(c + ivec2(1, 0)) < h) e = max(e, 1.0 - smoothstep(lw - 1.0, lw, (1.0 - f.x) * cellPx.x));
+    if (hl(c - ivec2(0, 1)) < h) e = max(e, 1.0 - smoothstep(lw - 1.0, lw, f.y * cellPx.y));
+    if (hl(c + ivec2(0, 1)) < h) e = max(e, 1.0 - smoothstep(lw - 1.0, lw, (1.0 - f.y) * cellPx.y));
+    return mix(col, vec3(0.08, 0.07, 0.06), 0.85 * e);
+  }
   vec3 HL = h > 0.75 ? vec3(1.0, 0.78, 0.28) : vec3(1.0);
   col = mix(col, HL, h > 0.75 ? 0.10 : 0.08);
   float lw = 1.6;
@@ -554,6 +607,7 @@ void main() {
     vec2 cellF = vec2(t.x * 2.0, t.y * 2.0 / uPicksPerRow);
     gL = uFarL;
     gV = uFarV;
+    gIrreg = 0.0;
     Shade sh = silk(cellF, continuing(true), 1.0);
     outColor = vec4(sh.A / uFarDecode, 1.0);
     outB = vec4(sh.B / uFarDecode, 1.0);

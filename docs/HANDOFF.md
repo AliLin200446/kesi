@@ -412,3 +412,74 @@ Should
 Nits fixed: join / slit-long labels anchor on the gap; step 0 announced when playback starts from the finished cloth; labels cleared on rebuild; resize re-run after an export; setup moved inside the `try`; cancel shows a toast; outline text no longer says "dark"; swatches wrap; technique lines wrap; labels hidden when the cloth is seen edge-on; video-script comment matches the overlap.
 Nits left: `window.kesi.exportBlob / exportVideoBlob` are debug-only (marked); no PNG-sequence fallback for video (SPEC §9.3 says so).
 Browser check (in-app browser, Chrome engine): 4K front / back / backlit PNGs (3840×2160; at 1:1 the backlit outline shows dotted bright slits), data card 3200×2000, 1080p video 24.0 s 1920×1080 (seeked at 2 / 12 / 22 s: orbit, backlit, back with tails), 4K video 15 s / 122 MB. No GL or console errors.
+
+## REVIEW (Phase 7a) — reviewer subagent, 2026-12-20
+
+Scope: uncommitted working tree vs HEAD (index.html, main.ts, renderer.ts, cloth.frag, draw-panel.ts, style.css, craft-constants.ts, drawing.ts, drawing.test.ts). I read code, specs and tests only. No browser was run, so nothing visual is verified.
+
+Checklist
+1. 越界: pass. Changes stay in the draw UI, the cloth shader and one visual constant. No new dependency. `paintDisc` / `strokeCells` are left exported (still tested), not deleted.
+2. 契约一致性: pass. WeaveState, the state texture layout and CONTRACT are untouched. `silk.picksPerRow` only feeds `uPicksPerRow` (renderer.ts:266). No count, data card, HUD or schedule reads it; picks still come from `PICKS_PER_ROW_DEFAULT`. The expert slider (main.ts:1171, 2–8 step 2) keeps the value even, so turnRight/turnLeft and the row-to-row U-turn (`k == ppr-1 && k odd`) stay valid.
+3. 边界情况 (read code, plus the vitest run):
+   - Brush at the grid edge: paintBrush clamps w0/w1/r0/r1. A size-1 stamp at x = −0.3 passes stampTouches (rad 0.5) but paints nothing, because the centre cell is off-grid and cell 0's centre is 0.8 away. Correct.
+   - 4-connectivity: the step is ≤ 0.25 physical for size 1, and cellAspect = 1/0.62 ≈ 1.61, so consecutive stamps move < 1 cell on each axis. The diagonal case is covered by the corner stamp (drawing.ts:276). The claim holds. The test checks a 4-connected path.
+   - Leaving and re-entering the canvas: the pointer is captured (main.ts:956), so samples keep coming outside the canvas and the path follows the real pointer, not a chord. Off-grid stamps are filtered by stampTouches.
+   - Undo: the snapshot is taken at pointerdown and pushed once at endStroke when cells changed, so one stroke is one undo step.
+   - TDZ: the hoisted state (main.ts:108–113) is declared before `new DrawPanel` (421). The panel constructor does not call onTool. The first updateCursor runs from setStage at 1203. OK.
+   - Fill preview encoding: 64/255 ≈ 0.251 < 0.4. The fill branch runs only when uFillIdx ≥ 0, which is set only in the draw stage, and leaving the stage resets it (updateFillPreview from updateCursor in setStage). Tech hover (128) and selection (255) are unaffected.
+   - Flat cloth: orbit.ts:32/103, cloth.vert:29 and tails.vert:43 all guard `bend > 1e-4`. Wave 0 just drops a term. fitOrbit, stillOrbit, projectCell and the video script all go through surface(). There is an existing flat-surface orbit test (orbit.test.ts:34).
+4. 禁止伪造: pass, with one nit (join crossings, below). The irregularity is hashed from (pick, segment) in the state texture. There are no textures and no screen-space effects. Nothing implies hand time.
+5. 常量出处: pass, with a nit. VISUAL_WEFTS_PER_ROW is in craft-constants and marked visual + TODO: verify. Brush 1/40/6 come from the user's request.
+6. 测试与构建: pass.
+   - `npx tsc --noEmit`: clean.
+   - `npx vitest run`: 13 files, 143 tests passed.
+   - `npm run build`: OK (chunk-size warning only).
+
+Findings
+
+- [should] main.ts:304 / main.ts:898 — **the fill preview disappears after undo/redo or any rebuild while hovering.** restore → rebuild → uploadHilite uploads an empty mask in the draw stage, but `fillHover` keeps the old index. pointermove then skips the recompute (`idx !== fillHover`, main.ts:998) until the pointer reaches another cell. Ctrl+Z with the bucket over the canvas shows no preview. The same happens after onAddThread, the expert-panel `later()` rebuild and replaceDrawing. Fix: at the end of uploadHilite, `if (stage === 'draw') { fillHover = -1; updateFillPreview(); }`. Or have uploadHilite compose the fill mask itself when the draw stage and fill tool are active.
+
+- [should] cloth.frag:247–253 with cloth.frag:597 — **the far field does not average the new per-weft irregularity.** The far-field unit pass shades only picks 0 and 1 of row 0, with `gSeg` left at its default 0u, so the far response FA/FB carries those two wefts' jVal/jThick/jHeight/jFuzz rather than the mean. With dyeJitter 0.08, two picks can move the far value by several percent. If jFuzz ≥ 0.93 on either, the halo is added everywhere. VISUAL_WEFTS_PER_ROW = 6 moves the near/far blend (t = smoothstep(1.5, 5, pickPx)) to cellPx.y ≈ 9–30 px, which is an ordinary zoom range. So a brightness step while zooming is likely. Fix: add a global `bool gIrreg = true;`, set it false in the uPass == 1 branch, and multiply the j* terms by it. All the terms are ≈ zero-mean, so the neutral unit is the mean.
+
+- [should] cloth.frag:243 / 255 / 326 / 354 — **relief cut is 37.5 % across the weft but ~12.5 % elsewhere.** rz = relief·0.5·pickH, and pickH = cellAspect/6 is now a third of what it was. The across-weft slope (rz/tr) cancels pickH, so it does drop to 0.3/0.8 = 37.5 %, as the request asks. But the along-weft undulation slope (`rz * prof * dund`, per warp pitch), the warp cylinder (`rwz = 0.24·rz`, slope over the fixed WARP_R) and warp-over (`rwo = 0.5·rz`) all scale with absolute rz. Those fall to 0.375 × 2/6 ≈ 12.5 %. Combined with UNDER_SHOW_BEATEN 0.18 → 0.12, the plain-weave over/under may read flat. Fix: take the undulation and warp heights from a reference pick height `uCellAspect / 2.0` (Phase 6's PICKS_PER_ROW), or scale those three terms by `uPicksPerRow / 2.0`. Then all slopes land at 37.5 %.
+
+- [should] main.ts:980–989 — **Alt/Option + wheel steps once per wheel event.** A Mac trackpad or a smooth-scroll mouse sends dozens of small-delta events per gesture, so one swipe takes the brush from 6 to 40. Fix: accumulate `deltaY` (in pixels: ×16 for deltaMode 1) and step once per ~40 px, resetting the accumulator on direction change.
+
+- [nit] main.ts:429 — onAddThread's "colour already on the palette" path sets `draw.color` and calls `drawPanel.sync()` but not `updateCursor()`. The brush circle and the fill preview keep the old colour. Fix: call `updateCursor()` there (the new-thread path is covered by rebuild only after the first fix).
+- [nit] cloth.frag:305 — the clamp applies only on `straight`. At the line where a cap or U arc starts (fx = cx), the straight side has prof ≥ 0.475 at the tube edge, while the arc side (a = r/tr, unclamped) goes to 0. This leaves a small step at each turn's start along the tube edges. Only visible zoomed in. Fix: in cap/U regions with gFill > 0.99, clamp the radial `a` the same way for the part of the arc whose angle is within ~±60° of the across direction, or blend the clamp out over ~tr past cx.
+  - The clamp itself does not close slits, selvedge gaps or 搭梭 gaps (those are outside `inWeft`). Laid cells (gFill 0.55) are excluded. Checked by reading.
+- [nit] cloth.frag:247–256 — thickness and height jitter are per pick. A U-turn joins picks k and k+1 (the same thread), so tr and rz jump at the U's seam (ys). Fix: use the mean of the two picks' jitter inside the turn (`!straight`), or zero it there.
+- [nit] cloth.frag:399 — the 毛羽 halo is constant along the whole weft (hashed only per pick), so ~7 % of wefts get a full-length bright edge line, not stray fibres. Since |a| ≤ 0.88 on straight runs, smoothstep(0.7, 1, |a|) also saturates into a flat band. Fix: gate it with a per-warp hash too, e.g. `step(0.93, hash2(pid, uint(floor(cellF.x)) + gSeg))`, and use smoothstep(0.6, 0.88, …).
+- [nit] cloth.frag:503 — the 搭梭 wrap pick is coloured by the left segment (`sl`) but jittered with this cell's `gSeg = st.b`. Fix: set `gSeg = sl.b` before that `silk()` call.
+- [nit] cloth.frag sampleCloth `if (!(join && even))` — with 6 visual wefts, a flagged join cell now shows 3 crossings per row (picks 0/2/4) instead of 1. The join interval in the build counts rows, so the picture shows three times the interlock that WeaveState records. Fix: cross only on k == 0 (or on k % PICKS_PER_ROW_DEFAULT-equivalent pairs), so one crossing per flagged row stays.
+- [nit] cloth.frag:375–399 — new render constants (WRAP 0.45, the across clamp 0.88, lobe weights 0.32/0.45/0.3, graze 0.25/0.08, halo 0.05/0.93, the new ao mixes) are called "visual choices" but only some say `TODO: verify`. They are not craft facts, so this is a nit: add one `// Visual choices, TODO: verify.` over the block.
+- [nit] main.ts:115 still says "orbit over a gently bent cloth", and SPEC §8.1 line 191 still says 轻微的弯曲起伏 (line 194 overrides it). Fix: update both lines.
+- [nit] main.ts:994 — during a captured drag, `lastPointer.inside` stays true outside the canvas, so the brush circle follows the pointer over the side panels next to the native cursor. The circle's size is also stale after a dblclick fit or a window resize until the next move. Fix: set `inside` from `e.target === canvas && cellPos within canvas bounds`, and call updateBrushCursor from resize and the dblclick fit.
+- [nit] main.ts:1003–1005 — coalesced events are read with `offsetX/offsetY` (cellPos). Whether coalesced PointerEvents carry correct offsets in every engine is not something I could verify. Fix (robust): compute from `clientX - canvas.getBoundingClientRect().left` (×dpr).
+- [nit] main.ts:978–989 — Alt+wheel pre-empts the camera zoom because a capture listener on the target runs before the bubble listener on the same element. That holds in current Chrome, Safari and Firefox, but not in older engines. Fix (robust): add `&& !(stage === 'draw' && e.altKey)` to the camera's wheel `enabled()` check, or register the Alt handler on `window` with capture.
+- [nit] main.ts:1063 — after dragging the size slider, focus stays on the range input. The keydown guard then swallows `[ ]` and B/G/E/I until the user clicks elsewhere. Fix: exempt `input[type=range]`, or blur the slider on `change`.
+- [nit] drawing.ts:233 — the step is ≤ 1/3 cell at every size, so a size-40 brush stamps a ~40×25-cell disc every 1/3 cell. That is fine at 240×150 but wasteful. Fix: for size ≥ 2 use `step = size / 4` (the discs still overlap by ¾) and keep the corner stamp only for size < 2.
+- [nit] style.css:207 — `#tool-hint` is `nowrap` at ~70 characters. It overflows a 375 px phone and sits over the top ~12 px of the fit area (fit top = 70 px). Fix: `max-width: calc(100vw - 24px); white-space: normal; text-align: center`, or show only the zh/en half by language. On narrow screens, move it below the nav.
+
+**Blockers**: none.
+**Should (fix before merge)**:
+- Fill preview recompute after rebuild/undo/redo (main.ts:304/898).
+- Neutral irregularity in the far-field unit pass (cloth.frag:247, 597).
+- Undulation/warp relief scaled to the Phase 6 pick height (cloth.frag:243/255/326/354).
+- Accumulated Alt+wheel deltas (main.ts:986).
+**Not verified**:
+- Everything visual: the silk look, the sheen energy and brightness (wrap + broader lobes + higher ao floors brighten mid-tones; I could not judge exposure), whether threads are invisible at fit and visible zoomed, the brush circle size on screen, tooltip clipping inside #left, and the fill-preview outline.
+- Coalesced-event offsets and listener ordering in Safari.
+- Performance of floodMask on every hovered cell at 480×300 (expected to be a few ms).
+
+## DONE (Phase 7a, after REVIEW) — Claude, 2026-12-20
+
+Should
+1. Fill preview survives a rebuild: `uploadHilite` re-runs it in the draw stage.
+2. Far field: per-weft irregularity is off in the unit pass (`gIrreg = 0`), so the zoomed-out view gets the average weft.
+3. Bumps along the weft / on the warp: tried at the Phase 6 size (`uCellAspect / 2`); in the browser every warp crossing became a dark basket-weave patch. Reverted on purpose: they scale with the fine weft, which matches the brief's "lower the bumps". Noted in cloth.frag.
+4. ⌥ + wheel accumulates scroll (one step per 40 px), so a trackpad swipe no longer jumps 6 → 40.
+
+Nits fixed: thread-rack colour refreshes cursor and preview; join (搭梭) crosses once per design row (first fine weft only), as WeaveState records it; the wrap pick uses the left thread's segment; fuzz glints are short broken pieces, not stripes; TODO: verify on the new constants; stale "bent" wording (main.ts, SPEC §8.1); brush circle hidden off the grid and refreshed after resize / double-click fit; coalesced samples read from clientX and the canvas rect; the size slider gives keyboard focus back on release.
+Nits left: per-pick jitter jumps at a U-turn seam; caps and U-turns keep the unclamped edge (small step at the turn start); large brushes stamp every 1/3 cell (fine at 240 warps); the tool hint does not wrap on phones; Alt + wheel relies on capture-at-target order (Chrome / Safari current).
+Browser check (in-app browser): fast strokes continuous, [ ] and G / B keys, fill preview in the fill colour, hint line; weave view at three fixed camera positions before / after; backlit slits still glow. No GL errors.

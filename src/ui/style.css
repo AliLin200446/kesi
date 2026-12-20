@@ -27,7 +27,8 @@ html, body {
   cursor: grab;
   touch-action: none;
 }
-#fabric[data-cursor='brush'], #fabric[data-cursor='eraser'] { cursor: crosshair; }
+#fabric[data-cursor='paint'] { cursor: none; }
+#brush-cursor::after { content: ''; position: absolute; left: 50%; top: 50%; width: 2px; height: 2px; margin: -1px; background: currentColor; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8); }
 #fabric[data-cursor='fill'] { cursor: cell; }
 #fabric[data-cursor='eyedropper'] { cursor: copy; }
 #fabric[data-cursor='pick'] { cursor: pointer; }
@@ -187,10 +188,33 @@ body[data-stage='weave'] .panel button { background: rgba(255, 255, 255, 0.05); 
 .panel button.on { background: #2b2723; color: #f3eee2; border-color: #2b2723; }
 body[data-stage='weave'] .panel button.on { background: #d9d3c7; color: #111; }
 .panel button:disabled { opacity: 0.4; cursor: default; }
-.panel .tools button { display: flex; flex-direction: column; align-items: center; width: 62px; padding: 5px 0; }
-.panel .tools .zh { font-size: 16px; }
+.panel .tools { flex-wrap: nowrap; }
+.panel .tools button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1; padding: 7px 0 5px; }
+.panel .tools svg { display: block; }
+.panel .tools .zh { font-size: 11px; line-height: 1.1; }
+.panel .tools .en { font-size: 9px; }
+.panel .tools button.on .en { color: inherit; opacity: 0.75; }
+/* Hover tip with the shortcut. */
+.panel .tools button::after {
+  content: attr(data-tip);
+  position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  white-space: nowrap; font: 11px var(--mono); color: #f3eee2; background: #2b2723;
+  padding: 3px 7px; border-radius: 3px; pointer-events: none; opacity: 0; transition: opacity 0.12s 0.25s; z-index: 5;
+}
+.panel .tools button:hover::after { opacity: 1; }
 .panel .size input { flex: 1; accent-color: #2b2723; }
-.panel .size output { font-family: var(--mono); width: 14px; }
+.panel .size output { font-family: var(--mono); width: 20px; text-align: right; }
+#tool-hint {
+  position: fixed; top: 58px; left: 50%; transform: translateX(-50%);
+  font: 12px var(--serif); color: var(--ink); background: rgba(255, 255, 255, 0.6);
+  padding: 4px 12px; border-radius: 4px; pointer-events: none; white-space: nowrap; display: none;
+}
+body[data-stage='draw'] #tool-hint { display: block; }
+#brush-cursor {
+  position: fixed; left: 0; top: 0; pointer-events: none; border-radius: 50%; display: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+  border: 2px solid currentColor; transform: translate(-50%, -50%);
+}
 .panel .swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
 .panel .swatches .sw { aspect-ratio: 1; padding: 0; border-radius: 3px; border: 1px solid rgba(0, 0, 0, 0.15); }
 .panel .swatches .sw.on { outline: 2px solid #2b2723; outline-offset: 1px; }

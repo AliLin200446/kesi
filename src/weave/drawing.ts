@@ -195,3 +195,88 @@ export function demoCloud(warps = 240, rows = 150, rowRatio = ROW_RATIO_DEFAULT)
     }
   return d;
 }
+
+/**
+ * Brush stamp at a point in cell units (x in warps, y in rows, fractional).
+ * `size` is the brush diameter in warp pitches (1 = one cell). The disc is
+ * round in physical units (rows are cellAspect warps tall). The cell under
+ * the point is always painted, so size 1 never misses.
+ */
+export function paintBrush(d: Drawing, x: number, y: number, size: number, color: number): number {
+  const rad = Math.max(0.5, size / 2);
+  const ry = rad / d.cellAspect;
+  let changed = 0;
+  const w0 = Math.max(0, Math.floor(x - rad)), w1 = Math.min(d.warps - 1, Math.floor(x + rad));
+  const r0 = Math.max(0, Math.floor(y - ry)), r1 = Math.min(d.rows - 1, Math.floor(y + ry));
+  const cw = Math.floor(x), cr = Math.floor(y);
+  for (let r = r0; r <= r1; r++)
+    for (let w = w0; w <= w1; w++) {
+      const dx = w + 0.5 - x, dy = (r + 0.5 - y) * d.cellAspect;
+      if (dx * dx + dy * dy > rad * rad && !(w === cw && r === cr)) continue;
+      const i = r * d.warps + w;
+      if (d.cells[i] !== color) {
+        d.cells[i] = color;
+        changed++;
+      }
+    }
+  return changed;
+}
+
+/**
+ * Stamp centres along a segment (cell units), spaced so consecutive discs
+ * overlap: at most a quarter of the diameter (and a third of a cell) apart,
+ * measured physically. Excludes the start point, includes the end.
+ */
+export function strokeStamps(x0: number, y0: number, x1: number, y1: number, size: number, cellAspect: number): [number, number][] {
+  const dx = x1 - x0, dy = (y1 - y0) * cellAspect;
+  const len = Math.hypot(dx, dy);
+  const step = Math.min(1 / 3, Math.max(0.25, size / 4));
+  const n = Math.max(1, Math.ceil(len / Math.max(step, 1e-6)));
+  const out: [number, number][] = [];
+  if (len === 0) return out;
+  for (let k = 1; k <= n; k++) out.push([x0 + ((x1 - x0) * k) / n, y0 + ((y1 - y0) * k) / n]);
+  return out;
+}
+
+/** Cells a flood fill from (w, r) would change: 1 in the mask, else 0. Count in `.count`. */
+export function floodMask(d: Drawing, w: number, r: number, color: number): { mask: Uint8Array; count: number } {
+  const mask = new Uint8Array(d.cells.length);
+  if (w < 0 || r < 0 || w >= d.warps || r >= d.rows) return { mask, count: 0 };
+  const start = r * d.warps + w;
+  const from = d.cells[start];
+  if (from === color) return { mask, count: 0 };
+  const stack = [start];
+  mask[start] = 1;
+  let count = 1;
+  while (stack.length) {
+    const i = stack.pop()!;
+    const ww = i % d.warps;
+    const next = [ww > 0 ? i - 1 : -1, ww + 1 < d.warps ? i + 1 : -1, i - d.warps, i + d.warps];
+    for (const j of next) {
+      if (j < 0 || j >= d.cells.length || mask[j] || d.cells[j] !== from) continue;
+      mask[j] = 1;
+      count++;
+      stack.push(j);
+    }
+  }
+  return { mask, count };
+}
+
+/**
+ * Paint a stroke segment (cell units) with overlapping stamps. Where two
+ * consecutive stamps land in diagonal cells, the corner cell is painted too,
+ * so even a one-cell line stays 4-connected (one colour region).
+ * `inside` filters stamps (e.g. those that cannot reach the grid).
+ */
+export function paintStroke(d: Drawing, x0: number, y0: number, x1: number, y1: number, size: number, color: number, inside: (x: number, y: number) => boolean = () => true): number {
+  let n = 0;
+  let pw = Math.floor(x0), pr = Math.floor(y0);
+  for (const [x, y] of strokeStamps(x0, y0, x1, y1, size, d.cellAspect)) {
+    const w = Math.floor(x), r = Math.floor(y);
+    if (w !== pw && r !== pr && inside(w + 0.5, pr + 0.5)) n += paintBrush(d, w + 0.5, pr + 0.5, 1, color);
+    if (inside(x, y)) n += paintBrush(d, x, y, size, color);
+    pw = w;
+    pr = r;
+  }
+  return n;
+}
