@@ -70,10 +70,10 @@ export function drawDataCard(ctx: CanvasRenderingContext2D, inp: CardInput, scal
   const mono = 'ui-monospace, "SF Mono", Menlo, monospace';
   ctx.fillStyle = '#1d1b18';
   ctx.font = `600 52px ${serif}`;
-  ctx.fillText('缂丝 · 织造数据卡', 80, 120);
+  ctx.fillText('缂丝 · 织造凭证', 80, 120);
   ctx.font = `22px ${mono}`;
   ctx.fillStyle = '#6b655c';
-  ctx.fillText('KESI weaving data card — counts from the weaving rules', 80, 160);
+  ctx.fillText('KESI weaving record — counts from the weaving rules', 80, 160);
 
   // The woven colours, one pixel per cell (from the Weave State, top row first).
   const th = 520, tw = Math.round((th * s.warps) / (s.rows * s.cellAspect));

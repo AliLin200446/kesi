@@ -109,3 +109,26 @@ describe('data card techniques (review)', () => {
     expect(t.pending.join()).toContain('boundary');
   });
 });
+
+import { scrollLayout } from './mount';
+describe('hanging-scroll mount layout', () => {
+  for (const [iw, ih] of [[1600, 1600], [2400, 1200], [900, 2400]]) {
+    it(`keeps the cloth at its own size, inside the mount (${iw}×${ih})`, () => {
+      const L = scrollLayout(iw, ih);
+      expect(L.cloth.w).toBe(iw);
+      expect(L.cloth.h).toBe(ih);
+      expect(L.cloth.x).toBeGreaterThan(0);
+      expect(L.cloth.x + L.cloth.w).toBeLessThan(L.width);
+      // 引首 above the cloth, 天头 above it, 地杆 below everything.
+      expect(L.title.y + L.title.h).toBeLessThanOrEqual(L.cloth.y);
+      expect(L.top.y + L.top.h).toBeLessThanOrEqual(L.title.y);
+      expect(L.roller.y).toBeGreaterThan(L.cloth.y + L.cloth.h);
+      expect(L.roller.y + L.roller.h).toBeLessThanOrEqual(L.height);
+      // The 天头 is taller than the 地头.
+      expect(L.top.h).toBeGreaterThan(L.roller.y - (L.cloth.y + L.cloth.h));
+      // The border frames both.
+      expect(L.border.x).toBeLessThan(L.cloth.x);
+      expect(L.border.y + L.border.h).toBeGreaterThan(L.cloth.y + L.cloth.h);
+    });
+  }
+});

@@ -27,6 +27,26 @@
       <button class="skip"></button>
       <button class="next"></button>
     </nav>
+    <div id="viewbar">
+      <div class="toggles" role="group" aria-label="看布 how the cloth is seen">
+        <button data-t="backlit">逆光 <span class="en">hold to the light</span></button>
+        <button data-t="flipped">翻面 <span class="en">turn over</span></button>
+        <button data-t="slits">标缝 <span class="en">mark slits</span></button>
+        <button data-t="rotate">转光 <span class="en">turn the light</span></button>
+      </div>
+      <button class="status" aria-expanded="false"></button>
+      <button class="rush">加速到完成 <span class="en">finish now</span></button>
+    </div>
+    <section id="finish" aria-label="织好了 woven">
+      <div class="ft"><h2 class="zh">你的缂丝织好了</h2><p class="en">Your kesi is woven.</p></div>
+      <figure class="card"><img alt="织造凭证卡 the weaving record"><div class="seal"></div></figure>
+      <div class="actions">
+        <button data-f="image">保存图片 <span class="en">save the image</span></button>
+        <button data-f="card">保存凭证卡 <span class="en">save the record</span></button>
+        <button data-f="share">分享 <span class="en">share</span></button>
+        <button data-f="again">再织一遍 <span class="en">weave it again</span></button>
+      </div>
+    </section>
     <div id="stillhere" role="status" aria-live="polite"><div class="zh">还在吗？</div><div class="en">Still there?</div><div class="sub">动一下鼠标或按任意键继续 · move or press any key to stay</div></div>
     <section id="idle" aria-label="缂丝 kesi">
       <div class="vt"><h1 class="zh">缂丝<span class="colon">：</span>通经断纬</h1></div>

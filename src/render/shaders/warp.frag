@@ -26,9 +26,13 @@ void main() {
   float diff = max((nl + 0.5) / 1.5, 0.0);
   vec3 H = normalize(L + V);
   float th = dot(T, H);
-  float kk = pow(sqrt(max(1.0 - th * th, 0.0)), 40.0) * smoothstep(-0.3, 0.2, nl);
+  // Taut raw silk shines like a string (UX step 3): a narrow, bright line
+  // along each thread, plus a broader soft sheen. Visual choices.
+  float sinTH = sqrt(max(1.0 - th * th, 0.0));
+  float kk = pow(sinTH, 90.0) * smoothstep(-0.3, 0.2, nl);
+  float soft = pow(sinTH, 12.0) * smoothstep(-0.3, 0.2, nl);
   float trans = pow(max(dot(-V, L), 0.0), 3.0);
-  vec3 col = uColor * uLightColor * (uAmbient + 0.8 * diff) + uLightColor * 0.22 * kk + uColor * uLightColor * 1.1 * trans;
+  vec3 col = uColor * uLightColor * (uAmbient + 0.8 * diff) + uLightColor * (0.6 * kk + 0.1 * soft) + uColor * uLightColor * 1.1 * trans;
   float alpha = uAlpha * vCover * (0.7 + 0.3 * sqrt(max(0.0, 1.0 - a * a)));
   outColor = vec4(toSrgb(tonemap(col * uExposure)), alpha);
 }

@@ -5,15 +5,14 @@ import { FLAG_JOIN_LEFT, FLAG_JOIN_RIGHT, FLAG_SLIT_LEFT, FLAG_SLIT_RIGHT } from
 const $ = (id: string) => document.getElementById(id)!;
 
 /** TechLayer R code → name (CONTRACT §5.2). */
-export const TECH_NAMES: Record<number, string> = { 0: '平缂 flat', 1: '勾 outline', 2: '戗 qiang', 4: '掼 guan' };
+export const TECH_NAMES: Record<number, string> = { 0: '平缂 plain', 1: '勾 outline', 2: '戗 qiang', 4: '掼 guan' };
 
 /** Counts as SPEC §6.6 defines them: picks, segments and rows are kept apart; no times or lengths. */
 export function renderStats(b: DrawingBuild, slitMinRun: number, tails?: { runs: number; tails: number; drawn: number } | null): void {
   const { state: s, counts: c } = b;
-  const pending = b.pending.regions.length + b.pending.boundaries.length;
   const tech = [
     c.outlineCells ? `<span class="zh">勾</span> <b>${c.outlineCells}</b>` : '',
-    c.qiangCells || c.qiangFallback ? `<span class="zh">戗</span> <b>${c.qiangCells}</b>${c.qiangFallback ? ` (${c.qiangFallback} teeth no room)` : ''}` : '',
+    c.qiangCells || c.qiangFallback ? `<span class="zh">戗</span> <b>${c.qiangCells}</b>${c.qiangFallback ? ` (${c.qiangFallback} 处无处出齿 · no room for teeth)` : ''}` : '',
     c.guanCells ? `<span class="zh">掼</span> <b>${c.guanCells}</b>` : '',
   ].filter(Boolean);
   $('stats').innerHTML = [
@@ -22,11 +21,11 @@ export function renderStats(b: DrawingBuild, slitMinRun: number, tails?: { runs:
     `<span class="zh">引纬</span> picks <b>${c.picks.toLocaleString()}</b>   segments <b>${c.segments.toLocaleString()}</b>`,
     `<span class="zh">缝</span> slits <b>${c.slits}</b>${slitMinRun > 1 ? ` (≥ ${slitMinRun} rows)` : ''}   cells <b>${c.slitCells}</b>   longest <b>${c.longestSlit}</b> rows`,
     c.joins ? `<span class="zh">搭梭</span> joins <b>${c.joins}</b>` : '',
-    tails ? `<span class="zh">梭子段</span> runs <b>${tails.runs.toLocaleString()}</b>   <span class="zh">线头</span> tails <b>${tails.tails.toLocaleString()}</b>${tails.drawn < tails.tails ? ` (${tails.drawn.toLocaleString()} drawn, rest as fuzz)` : ''}` : '',
+    tails ? `<span class="zh">梭子段</span> runs <b>${tails.runs.toLocaleString()}</b>   <span class="zh">线头</span> tails <b>${tails.tails.toLocaleString()}</b>${import.meta.env.DEV && tails.drawn < tails.tails ? ` (${tails.drawn.toLocaleString()} drawn, rest as fuzz)` : ''}` : '',
     tech.length ? `${tech.join('   ')}  cells` : '',
-    c.qiangNoTeeth.length ? `<span class="zh">戗</span> ${c.qiangNoTeeth.length} horizontal boundary(ies): no vertical edge for teeth` : '',
-    pending ? `<span class="zh">待织</span> ${pending} technique(s) recorded, not woven yet` : '',
-    `   build ${Object.entries(b.timings).map(([k, v]) => `${k} ${v.toFixed(0)}ms`).join(' · ')}`,
+    c.qiangNoTeeth.length ? `<span class="zh">戗</span> ${c.qiangNoTeeth.length} 条水平交界无竖边出齿 · ${c.qiangNoTeeth.length === 1 ? 'a horizontal boundary has' : 'horizontal boundaries have'} no vertical edge for teeth` : '',
+    // Build timings are for development only.
+    import.meta.env.DEV ? `   build ${Object.entries(b.timings).map(([k, v]) => `${k} ${v.toFixed(0)}ms`).join(' · ')}` : '',
   ].filter(Boolean).join('\n');
 }
 
