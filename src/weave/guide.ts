@@ -134,19 +134,24 @@ export function guideTargets(reg: Regions, max = 4): Target[] {
 /**
  * Where on the cloth a guided place is pointed at (the leader line's start),
  * in cell units: x in warps, y in rows (row 0 at the bottom), fractional.
- * A region: its most interior cell (inside it, away from holes and
- * neighbours). A boundary: the middle of its longest straight run of
+ * A region: a cell ANCHOR_DEPTH cells in from its edge (inside it, off
+ * the rim of any hole). A boundary: the middle of its longest straight run of
  * vertical edges, where slits, joins and teeth show best; with no vertical
  * edge, the middle of its horizontal edges.
  */
+/** How far inside a region its leader line starts, in cells. */
+export const ANCHOR_DEPTH = 5;
+
 export function targetAnchor(reg: Regions, warps: number, rows: number, t: Target, cellAspect = 1): [number, number] | null {
   if (t.kind === 'region') {
     const r = reg.regions[t.id];
     if (!r) return null;
-    // Its most interior cell (farthest from any other colour, a two-pass
-    // chamfer distance with rows weighted by the cell aspect), so the line
-    // never starts on the rim of a hole or at a neighbour's edge. Ties go
-    // to the cell nearest the region's centre of mass.
+    // A cell ANCHOR_DEPTH cells in from the region's edge (a two-pass chamfer
+    // distance to any other colour, rows weighted by the cell aspect; the most
+    // interior cell if the region is thinner): clearly inside it, never on the
+    // rim of a hole, yet near enough to an edge that the magnifier shows what
+    // a choice does there (掼's bands step in from the edge). Ties go to the
+    // cell nearest the region's centre of mass.
     const [w0, r0, w1, r1] = r.bbox;
     const bw = w1 - w0 + 2, bh = r1 - r0 + 2; // one cell of margin: outside counts as another colour
     const D = new Float32Array(bw * bh);
@@ -173,14 +178,21 @@ export function targetAnchor(reg: Regions, warps: number, rows: number, t: Targe
         D[k] = Math.min(D[k], D[k + 1] + dx, D[k + bw] + dy, D[k + bw + 1] + dd, D[k + bw - 1] + dd);
       }
     const mx = sx / n, my = sy / n;
-    let best: [number, number] = [mx, my], bd = -1, bc = Infinity;
+    let maxD = 0;
+    for (let k = 0; k < D.length; k++) if (D[k] !== Infinity && D[k] > maxD) maxD = D[k];
+    const want = Math.min(maxD, ANCHOR_DEPTH);
+    // First the closest depth to `want`, then, among cells within half a cell
+    // of it, the one nearest the centre (independent of scan order).
+    let bd = Infinity;
+    for (let k = 0; k < D.length; k++) if (D[k] !== 0 && D[k] !== Infinity) bd = Math.min(bd, Math.abs(D[k] - want));
+    let best: [number, number] = [mx, my], bc = Infinity;
     for (let y = 1; y < bh - 1; y++)
       for (let x = 1; x < bw - 1; x++) {
         const d = D[y * bw + x];
-        if (d === 0) continue;
+        if (d === 0 || d === Infinity || Math.abs(d - want) > bd + 0.5) continue;
         const cx = x + w0 - 1 + 0.5, cy = y + r0 - 1 + 0.5;
         const c = (cx - mx) ** 2 + ((cy - my) * cellAspect) ** 2;
-        if (d > bd + 1e-6 || (Math.abs(d - bd) <= 1e-6 && c < bc)) { bd = d; bc = c; best = [cx, cy]; }
+        if (c < bc) { bc = c; best = [cx, cy]; }
       }
     return best;
   }

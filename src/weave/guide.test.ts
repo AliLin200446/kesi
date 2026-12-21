@@ -145,4 +145,20 @@ describe('② guide: where the leader line starts', () => {
     const toOuter = Math.min(x - 5, 35 - x, y - 5, 35 - y);
     expect(Math.min(toHole, toOuter)).toBeGreaterThanOrEqual(3);
   });
+  it('a large block anchors ANCHOR_DEPTH in from its edge; a thin strip on its middle', () => {
+    // 40×40 block of colour 1 at [10, 50) on a 60×60 ground.
+    const W = 60, H = 60, cells = new Uint8Array(W * H);
+    for (let r = 10; r < 50; r++) for (let w = 10; w < 50; w++) cells[r * W + w] = 1;
+    let rg = computeRegions(cells, W, H);
+    const [x, y] = targetAnchor(rg, W, H, { kind: 'region', id: rg.regionId[20 * W + 20] })!;
+    const edge = Math.min(x - 10, 50 - x, y - 10, 50 - y);
+    expect(edge).toBeGreaterThanOrEqual(4);
+    expect(edge).toBeLessThanOrEqual(6);
+    // A 4-wide strip, thinner than 2 × ANCHOR_DEPTH: its most interior column.
+    cells.fill(0);
+    for (let r = 10; r < 50; r++) for (let w = 20; w < 24; w++) cells[r * W + w] = 1;
+    rg = computeRegions(cells, W, H);
+    const [sx] = targetAnchor(rg, W, H, { kind: 'region', id: rg.regionId[20 * W + 21] })!;
+    expect(Math.min(sx - 20, 24 - sx)).toBeCloseTo(1.5, 5);
+  });
 });

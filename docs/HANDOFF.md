@@ -857,3 +857,64 @@ Checklist
   - Unused older CSS.
   - Two dots that overlap at the ring (the ring and its hole are both places).
 - **Checks:** tsc, 182 tests and build pass. Browser 1600×1000: line, dots, magnifier, choose → cloth rebuilt at once, Undo. 390×844: stacked ② without a line (refits to the guide's height), ③ bottom sheet.
+
+## REVIEW (launch details: dot spread, anchor depth, finish/flip fix, ?tour=1) — reviewer subagent, 2026-12-21
+
+Scope: the uncommitted tree on v2-integration (README.md, src/main.ts, src/ui/guide-overlay.ts, src/ui/style.css, src/weave/guide.ts; new src/tour/guard.ts, src/tour/tour.ts, src/ui/guide-overlay.test.ts). Read the diff and the new files; checked every tour selector against index.html / src/ui/*.ts / main.ts; probed `targetAnchor` with a temporary vitest file (deleted afterwards). The tour itself was not played in a browser.
+
+Checklist
+1. 越界: pass. Only the declared files; no new dependency (package.json unchanged). The tour is a separate lazy chunk (`tour-*.js`, 6 kB).
+2. 契约一致性: pass / n.a. No contract type changed; `targetAnchor` keeps its signature and cell-unit convention (row 0 at the bottom).
+3. 边界情况 (temporary test, `computeRegions` + `targetAnchor` on solid blocks): 60×60 → (34.5, 9.5), 4.5 cells from the bottom edge; 11×11 → (10.5, 9.5); 4×30 → 1.5 from the edge (most interior, as specified); 1×1 and 1×20 → the cell itself; all inside the region. `spreadDots`: coincident dots split deterministically (test). Normal mode: guard listeners, `html.tour`, `#tour-*`, `tourHold` and the idleTick early return are all behind `TOUR` (guard.ts:11, main.ts:2013, 2033); idle and "Still there?" unchanged without `?tour`.
+4. 禁止伪造: pass. The tour drives the real UI; the drawn cursor, ripple and URL are UI chrome, not cloth. Dots are UI markers.
+5. 常量出处: pass. `ANCHOR_DEPTH`, the 18 px dot gap and the tour marks are layout/timing values, not craft facts. No unverified numbers in copy; the only new text is "kesi.alilinlab.com" (English).
+6. 测试与构建: `npx tsc --noEmit` clean; `npx vitest run` 17 files / 184 tests pass; `npm run build` ok (chunk-size warning only). Missing: a test for the new anchor rule (should 7).
+
+Selectors (all exist): `#idle .begin` index.html:57; `#left .swatches > :nth-child(i+1)` draw-panel.ts:70/151–164 (child i = palette i); `.main-tools button:nth-child(2)` = Fill (TOOLS order, draw-panel.ts:44–45); `#stepnav .next` index.html:28; `#guide .gcard[aria-label^=…]` technique-guide.ts:132–134; `#guide .next` technique-guide.ts:83; dot labels main.ts:671; `#viewbar .rush/.status/[data-t=backlit|flipped]` index.html:32–38; `.panel.weave [data-t=follow]/[data-v=off]` main.ts:801–802. Stage fades: every post-fade target uses `find`, which waits for `#guide`/`#left` to be displayed (the swap timer is due before the next `at` mark), so no click lands during `body.fading`. Recede: synthetic `pointermove` (pointerType mouse) bubbles to window, so panels un-recede (and lose `inert`) before the cursor arrives. Idle `touch` sees synthetic events (harmless, idle is off in tour). Click after a canvas drag goes to the canvas as in a real browser; the canvas has no click listener.
+
+**must**: none.
+
+**should**
+1. tour.ts:301–305 + main.ts:2044: the orbit swing overlaps the Off-the-loom move. The click lands at ≈22.47 s and `setLoomView` runs 1.6 s (to ≈24.07 s), but `swing` starts at 23.5 s. While `loomMove` is live, frame() (main.ts:~2089) overwrites `orbit.yaw` every frame, then the swing, which captured a stale `y0`, takes over, so the camera snaps at ≈24.1 s in the recording. Fix: in the `swing` hook, wait until `loomMove === null` before setting `t0`/`y0`, or apply the swing as a per-frame delta (`orbit.yaw += Δ`). Another option is to move the mark to ≥24.2 s and shift the later marks.
+2. tour.ts:88–101: synthetic hover is incomplete. Only `pointerover`/`pointerenter` go to the leaf element. No `mouseover`/`mouseenter`/`mouseout`/`mouseleave` are sent, and no events go to the ancestors. As a result:
+   - technique-guide.ts:140 uses `onmouseenter`, so the 12.9 s "搭梭 hover" beat changes nothing (the note stays).
+   - The viewbar's `pointerenter`/`pointerleave` (main.ts:1093, 1097) never fire.
+   - CSS `:hover` never applies to synthetic events (no card lift and no dot halo in the take).
+   Fix: in `moved()`, diff the ancestor chains of the old and new targets. Send `pointerout`+`mouseout` and `pointerleave`+`mouseleave` to each exited element, and `pointerover`+`mouseover` and `pointerenter`+`mouseenter` to each entered one. If the hover look matters, also toggle a `.tour-hover` class that mirrors the `:hover` rules.
+3. tour.ts:33–46 and main.ts:2034: a failed step leaves the page unusable. `find`/`$` throw, the promise has no `.catch` (unhandled rejection), and then:
+   - guard.ts:22 keeps swallowing all trusted input for good;
+   - `html.tour` keeps the system cursor hidden;
+   - `tourHold` stays true;
+   - `#tour-cursor` stays on screen.
+   It is easy to trigger: `?tour=1&idle=0` hides `#idle .begin`, so `find` throws after 2 s. Fix:
+   - export `releaseTour()` from guard.ts (remove the listeners and the class);
+   - in main.ts, `.catch((e) => { console.error(e); tourHold = false; releaseTour(); document.getElementById('tour-cursor')?.remove(); })`;
+   - call `enterIdle()` when `TOUR` whatever `?idle` says (main.ts:2028).
+4. tour.ts:241–246: the stalk stroke is not frame-independent. `to(x, y, 34)` sends a `pointermove` every rAF at eased in-between points. `paintStroke` (drawing.ts:276) stamps per segment, so the stamp positions depend on frame timing, and painted cells at the stalk's edge can differ by a cell between plays or machines (and with them regions, slits and the record card). Fix: during the stroke, send exactly one move per path vertex (set x/y, `paint()`, `moved()`, then await one rAF), so the segmentation is always the 24 path segments.
+5. tour.ts:79 + main.ts:1640: the synthetic events use `pointerId: 1`. Firefox's mouse pointerId is 0, so `canvas.setPointerCapture(1)` throws NotFoundError and the brush handler aborts before `stroke` is set: no stalk. Chrome and Safari use 1 (capture is a no-op there). This comes from known browser behaviour; not run in Firefox. Fix: say "Chrome" outright in the README recording line, or wrap the capture in `try { … } catch {}`.
+6. guard.ts:18–21: drag and drop is not swallowed. A real file dropped on the window reaches image-input.ts:42–55 and replaces the drawing mid-take. Add `'dragenter', 'dragover', 'dragleave', 'drop'` to the list.
+7. src/weave/guide.test.ts:135–148: no test pins the new ANCHOR_DEPTH rule. The holed-band test passes under the old "most interior" rule too (its maximum depth is 5). Add a hand-checked case: a 40×40 solid block anchors 4–6 cells from its nearest edge, and a 4-wide strip falls back to its most interior cell.
+
+**nit**
+1. guide.ts:186–192: the ±0.5 tie window is not transitive. A chain of "within 0.5 of the current best, closer to the centroid" replacements can drift past the true depth, and the result depends on scan order. Fix: two passes. First find `minOff`, then pick the cell nearest the centroid among those with `off ≤ minOff + 0.5`.
+2. guide.ts:181–192: on a large block the anchor is the midpoint of the bottom edge band (60×60 → 25 cells below the centre), because the rows are scanned from row 0. That is fine, but the README's "5 in from its edge" could say "the edge nearest the centre, lower side first".
+3. tour.ts:316–319 / main.ts:2130: if the weave has not ended by 27.4 s (Finish now hidden, or a slow machine), the hook calls `showFinish()` while the weave is still playing. When it does end, frame() calls `showFinish()` again (`tourHold` is false by then), which restarts the camera move and the card. Fix: in the hook, set `weaving.playing = false` and call `endDirected()` first, or call `holdFinish(false)` only after the weave has ended.
+4. guard.ts: after a successful run, input stays swallowed (by design). The real pointer's CSS `:hover` still shows under the hidden cursor. Add a line to the README recording note: "keep the mouse outside the page area; reload without ?tour=1 to use the piece".
+5. guide-overlay.ts:71/98: during the 300 ms `.moving` fade, the dots are kept clear of the *new* ring while the old ring is still drawn. Harmless.
+6. tour.ts:273: the dot is found through the text "a boundary, place 4 of", which is coupled to `placeLabel` (main.ts:671). The fallback is silent. Add a `console.info` when the first match misses.
+
+**Not verified**: a live 30 s play at 1920×1080 (timing marks, the fill landing on the red curl via `cellOf`, the 掼 card existing for the first place, the `Finish now` timing); Firefox; reduced motion.
+
+**Blockers**: none.
+
+## DONE · launch details and ?tour=1 (2026-12-21, Claude)
+
+- Should 1: `swing` now waits until the move off the loom has ended (it reads the camera yaw only then); the swing is 0.8 s and Turn over moved to 26.0 s.
+- Should 2: the drawn cursor sends pointer and mouse over/out/enter/leave along the whole ancestor chain, as a real mouse does; `.tour-hover` stands in for `:hover` (style.css, tour-only rules).
+- Should 3: `releaseTour()` (guard.ts); a failed step logs `tour stopped:`, gives input back, clears `tourHold` and removes the drawn cursor. The tour always starts on the first screen, whatever `?idle` says.
+- Should 4: the stroke sends exactly one move per path point (34 ms apart), so the cells painted don't depend on frame rate.
+- Should 5: README says Chrome (pointer id 1).
+- Should 6: drag/drop events are swallowed during the tour.
+- Should 7: test pins the anchor depth (40×40 block: 4–6 from the edge; 4-wide strip: its middle).
+- Nit 1: anchor ties picked in two passes (best depth, then nearest the centre). Nit 2 / 4: README wording. Nits 3, 5, 6 left (the weave always ends before 27.4 s in the scripted run; harmless fade overlap; fallback match is fine for the fixed script).
+- Verified live at 1920×1080 in the browser pane: no mark late, script done in 29.2 s, address at 30.3 s from load; ① stalk + gold curl, ② 掼 / 长短戗 / next boundary / 搭梭 hover, ③ "Waiting for the block below", "Shuttle change", "Slit", then 戗 / 掼 on the following camera; off the loom, orbit, backlit, turn over; finish settles on the front. tsc clean, 185 tests, build OK.

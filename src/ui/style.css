@@ -670,3 +670,30 @@ body[data-stage='weave'] .panel.weave .size button.on { color: var(--ink); }
   body[data-stage='weave'] #left { top: auto; left: 0; bottom: 0; border-radius: 0; background: rgba(237, 233, 224, 0.97); padding: 14px 16px; } /* the bottom sheet, under the view bar */
   .panel.weave .gloss { margin-bottom: 10px; }
 }
+
+/* ===================== ?tour=1: the drawn cursor ===================== */
+html.tour, html.tour * { cursor: none !important; }
+#tour-cursor {
+  position: fixed; left: -8px; top: -8px; width: 16px; height: 16px; z-index: 100; pointer-events: none;
+  border-radius: 50%; background: rgba(250, 247, 240, 0.92); box-shadow: 0 0 0 1.5px rgba(24, 24, 28, 0.55), 0 2px 6px rgba(0, 0, 0, 0.25);
+  opacity: 0; transition: opacity 400ms ease, scale 120ms ease;
+}
+#tour-cursor.on { opacity: 1; }
+#tour-cursor.down { scale: 0.82; }
+.tour-ripple {
+  position: fixed; left: -18px; top: -18px; width: 36px; height: 36px; z-index: 99; pointer-events: none; border-radius: 50%;
+  border: 1.5px solid rgba(250, 247, 240, 0.85); box-shadow: 0 0 0 1px rgba(24, 24, 28, 0.25);
+  animation: tour-ripple 800ms ease-out forwards;
+}
+@keyframes tour-ripple { from { opacity: 0.9; scale: 0.4; } to { opacity: 0; scale: 1.5; } }
+#tour-url {
+  position: fixed; right: 36px; bottom: 28px; z-index: 50; pointer-events: none;
+  font: italic 18px var(--serif-en); letter-spacing: 0.04em; color: #d9d4c9; opacity: 0; transition: opacity 900ms ease;
+}
+#tour-url.on { opacity: 0.9; }
+/* The tour's cursor cannot set :hover; .tour-hover stands in for it. */
+html.tour .panel button.tour-hover:not(:disabled) { border-color: rgba(0, 0, 0, 0.35); }
+html.tour #guide .gcard.tour-hover:not(.off) { border-color: rgba(0, 0, 0, 0.3); transform: translateY(-2px); }
+html.tour #stepnav button.tour-hover { color: var(--ink); }
+html.tour #viewbar .rush.tour-hover, html.tour #viewbar .toggles button.tour-hover { color: #eee9de; }
+html.tour body[data-stage='weave'] .panel.weave button.tour-hover:not(:disabled) { text-decoration-color: rgba(38, 37, 42, 0.5); border: 0; }

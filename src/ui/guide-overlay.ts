@@ -68,7 +68,7 @@ export class GuideOverlay {
   /** Call right after the cloth is rendered (same task), with where things are now. */
   frame(f: OverlayFrame, source: HTMLCanvasElement): void {
     this.el.classList.remove('off');
-    this.syncDots(f);
+    this.syncDots(f, f.current?.at ?? null);
     const key = f.current?.key ?? null;
     if (key !== this.shownKey) {
       if (this.shownKey === null || key === null) {
@@ -95,10 +95,11 @@ export class GuideOverlay {
     this.magnify(source, cur.at);
   }
 
-  private syncDots(f: OverlayFrame): void {
+  private syncDots(f: OverlayFrame, ring: [number, number] | null): void {
     const want = new Set(f.others.map((o) => o.key));
+    const at = spreadDots(f.others.map((o) => o.at), ring);
     for (const [k, b] of this.dots) if (!want.has(k)) { b.remove(); this.dots.delete(k); }
-    for (const o of f.others) {
+    for (const [i, o] of f.others.entries()) {
       let b = this.dots.get(o.key);
       if (!b) {
         b = document.createElement('button');
@@ -109,7 +110,7 @@ export class GuideOverlay {
       }
       b.setAttribute('aria-label', o.label);
       b.title = o.label;
-      b.style.transform = `translate(${Math.round(o.at[0])}px, ${Math.round(o.at[1])}px)`;
+      b.style.transform = `translate(${Math.round(at[i][0])}px, ${Math.round(at[i][1])}px)`;
     }
   }
 
@@ -145,4 +146,41 @@ export class GuideOverlay {
     ctx.clearRect(0, 0, size, size);
     ctx.drawImage(src, (at[0] - rc.left - span / 2) * sx, (at[1] - rc.top - span / 2) * sy, span * sx, span * sy, 0, 0, size, size);
   }
+}
+
+/**
+ * Dots that would sit on top of each other (a ring and its hole, say) are
+ * nudged apart until every two are `gap` css px apart, and kept clear of the
+ * current place's ring; each moves as little as it can, and the same input
+ * always gives the same result. Exported for tests.
+ */
+export function spreadDots(pts: [number, number][], ring: [number, number] | null, gap = 18): [number, number][] {
+  const p = pts.map((q) => [q[0], q[1]] as [number, number]);
+  for (let it = 0; it < 24; it++) {
+    let moved = false;
+    for (let i = 0; i < p.length; i++) {
+      for (let j = i + 1; j < p.length; j++) {
+        let dx = p[j][0] - p[i][0], dy = p[j][1] - p[i][1];
+        let d = Math.hypot(dx, dy);
+        if (d >= gap) continue;
+        if (d < 1e-3) { dx = 1; dy = 0; d = 1; } // the same spot: side by side
+        const push = (gap - d) / 2 + 0.01;
+        p[i][0] -= (dx / d) * push; p[i][1] -= (dy / d) * push;
+        p[j][0] += (dx / d) * push; p[j][1] += (dy / d) * push;
+        moved = true;
+      }
+      if (ring) {
+        let dx = p[i][0] - ring[0], dy = p[i][1] - ring[1];
+        let d = Math.hypot(dx, dy);
+        if (d < gap) {
+          if (d < 1e-3) { dx = 1; dy = 0; d = 1; }
+          p[i][0] = ring[0] + (dx / d) * (gap + 0.01);
+          p[i][1] = ring[1] + (dy / d) * (gap + 0.01);
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  return p;
 }

@@ -3,6 +3,8 @@
  * Everything on screen is derived from the Drawing + Assignments through
  * buildFromDrawing (weave/assemble.ts); the UI only edits those two.
  */
+// First: in ?tour=1 its listeners must run before any other (tour/guard.ts).
+import { releaseTour, TOUR } from './tour/guard';
 import GUI from 'lil-gui';
 import type { Assignments, Drawing, Regions } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
@@ -1128,7 +1130,10 @@ function showFinish(): void {
     finishImg.src = finishUrl;
   });
   // The camera steps back slowly; the words and the card fade in as it settles.
-  // A move already under way (on or off the loom) still ends where it was going.
+  // A move already under way (on or off the loom) still ends where it was going;
+  // a turn-over under way gives way to it (else it would go on turning afterwards).
+  flipYaw = null;
+  flipAfterMove = false;
   loomMove = { from: { ...orbit }, to: fitOrbitNow(), m0: loomUi.m, m1: loomMove ? loomMove.m1 : loomUi.m, t: 0, dur: 3.2 };
   document.body.classList.add('finished');
   syncInert();
@@ -2005,6 +2010,7 @@ function idleTick(now: number): void {
     }
     return;
   }
+  if (TOUR) return; // the tour plays to its end and stays there: no "Still there?", no idle
   const present = exporting || fileDialogOpen || (stage === 'weave' && weaving.playing);
   if (present) lastInput = now;
   if (stageFade || idleFade) return;
@@ -2019,7 +2025,49 @@ if (import.meta.env.DEV) {
 
 setStage('draw');
 syncInert();
-if (new URLSearchParams(location.search).get('idle') !== '0') enterIdle();
+if (TOUR || new URLSearchParams(location.search).get('idle') !== '0') enterIdle(); // the tour always starts on the first screen
+
+// ---- ?tour=1: the scripted tour for a screen recording (tour/tour.ts) ----
+/** While the tour holds it, the end of the weave does not open the finished screen. */
+let tourHold = false;
+if (TOUR) {
+  const start = () => void import('./tour/tour').then((m) => m.runTour({
+    cellToCss,
+    drawing: () => ({ warps: drawing.warps, rows: drawing.rows, cells: drawing.cells, palette: drawing.palette }),
+    holdFinish: (on) => (tourHold = on),
+    showFinish: () => {
+      // The finished screen in its usual light (the tour held the cloth to the light just before).
+      toggles.backlit = false;
+      syncWeave();
+      showFinish();
+    },
+    swing: (yaw, ms) => new Promise<void>((done) => {
+      // Starts once a move on or off the loom has ended (the move sets the camera every frame).
+      let y0 = 0, t0 = 0;
+      const wait = () => {
+        if (loomMove) return void requestAnimationFrame(wait);
+        y0 = orbit.yaw;
+        t0 = performance.now();
+        requestAnimationFrame(step);
+      };
+      const step = () => {
+        const f = Math.min(1, (performance.now() - t0) / ms);
+        orbit.yaw = y0 + yaw * (f * f * (3 - 2 * f));
+        dirty = true;
+        if (f < 1) requestAnimationFrame(step);
+        else done();
+      };
+      requestAnimationFrame(wait);
+    }),
+  })).catch((err) => {
+    // A step that failed must not leave the page deaf to real input.
+    console.error('tour stopped:', err);
+    releaseTour();
+    tourHold = false;
+  });
+  // Fonts and the first frames first, so the recording starts on a settled screen.
+  void document.fonts.ready.then(() => setTimeout(start, 900));
+}
 
 let last = performance.now();
 function frame(now: number): void {
@@ -2091,7 +2139,7 @@ function frame(now: number): void {
       weaving.playing = false;
       const wasDirected = director.on;
       endDirected();
-      if (wasDirected && !idle) showFinish();
+      if (wasDirected && !idle && !tourHold) showFinish();
       updateWeaveUi(true);
     }
     applyProgress();
