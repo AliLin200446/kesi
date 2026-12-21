@@ -5,8 +5,8 @@
  *   (every row counts) → joins per boundary.
  * Priority 勾 > 戗 > 掼 > 平缂 follows from that order.
  *  - woven: 勾, 掼, 长短戗, 木梳戗, 凤尾戗; slit / join per boundary.
- *  - recorded but not woven yet (SPEC §11.1 puts them after the MVP): 结,
- *    包心戗, 虚实戗, 合花戗. They are listed in `pending` so the UI says so.
+ *  - not woven yet (SPEC §11.1): 结, 包心戗, 虚实戗, 合花戗. The contract
+ *    can still record them (listed in `pending`); the ② guide does not offer them.
  */
 import type { Assignments, BoundaryTechnique, Drawing, EdgeHandling, Regions } from '../contracts';
 import type { BuildResult } from './build';

@@ -1,4 +1,4 @@
-# KESI 数据契约 · 2.3.0
+# KESI 数据契约 · 2.3.1
 
 这份文件规定织造层（`src/weave/`）和渲染层、交互层、界面层（`render/`、`interact/`、`ui/`）之间交换的数据格式。目前是单 agent 模式（AGENTS.md）：改动不用等 ACK，但每次都要在下面的 CHANGELOG 里记一行，并写清理由。
 
@@ -14,6 +14,7 @@
 | 2026-12-19 | 2.1.0 | ① `WeaveState.woven` 改为 `cellState`（0 未织 / 1 已引纬 / 2 已压实），主纹理 A 通道写 cellState；② 缝一律按物理缝标记（一行就算），`slitMinRun` 只过滤计数；渲染器删去「闭合边界」分支，只有搭梭会闭合；③ §9 戗参数改为由每条边界的 `bandWidth`、`tooth` 两个用户参数推出（见 §9 新表），`params` 只放专家参数；④ 戗齿和勾线格记录所属边界（owner），齿尖、勾线造成的缝按该边界的留缝 / 搭梭处理；⑤ `buildFromDrawing` 新增 `techKind`（TechLayer R 码）和 `counts`（SPEC §6.6 口径） | ③ SPEC §5.2 要求每格只露一到两个工艺参数（带宽、齿长）；新映射在默认值下与旧表的默认值一致（长短戗 长 6 短 3；凤尾戗 6–30）。木梳戗齿长由 4 改为齿长 3。①②④ 是第 3 阶段的规则实现。审查后补：齿按目标段共享（不再抹掉窄色区）；木梳戗齿长不受带宽限制；远景与 flat 模式也读 cellState |
 | 2026-12-19 | 2.2.0 | ① §6 Schedule 已实现（`src/weave/schedule.ts`）：`buildSchedule` 返回 CONTRACT 的 Schedule 字段，另加 `runs`、每步的 `why` / `how`（为什么换梭、怎么选的下一步）、`blockedBy`、`stepRow/stepWarp/stepColor/stepRun`、CSR `cellStart/cells`、`events`；② H4 的「同一条戗带」落地为：同一行里，相邻两段之间的缝两侧任一格是戗格（TechLayer R = 2），这两段就是同一步组；③ 梭子段按 §4.3 实现（`src/weave/runs.ts`）；④ 动画时 cellState 由 CPU 按 order 和 k 改写主纹理 A 通道（§5.1 允许的两种做法之一），§5.3 的 R32UI 纹理暂不创建；⑤ 事件目前发 run-start、run-end、wait-below、join、slit-long，以及每个色区第一次出现的 qiang / outline / guan-step；turn-slit 太多，不发 | ①③ 第 4 阶段实现调度；② 原文「戗带范围」没有可计算的定义，用戗齿造成的边界是最小的可计算版本；④ 少一张纹理，远景和近景读同一个 A 通道，结果一致 |
 | 2026-12-20 | 2.3.0 | ① §4.4 线头已实现（`src/weave/tails.ts`）：起点和终点都在该段的左端（每行 2 纬往返，梭子从左进、回到左），`seed = hash(Assignments.seed, runId, end)`；② HUD 显示「梭子段 runs / 线头 tails」（线头 = 梭子段 × 2，即 §4.5 `tails` 的口径；`WeaveStats` 对象本身还没有单独构建）；③ 线头的外形（长度、方向、卷曲、下垂、宽度）不进契约，是渲染层由 seed 推出的视觉选择 | ① 原文「第一纬引入的那一侧」需要定方向；计数口径 picks = 段数 × 2 已经假定每行往返一次；③ 外形没有出处，不能当数据 |
+| 2026-12-20 | 2.3.1 | ① 界面②不再用 §8 的九宫格小预览：引导式选择的大图由 `src/weave/guide.ts` 把示范云连同所选技法整个跑一遍 `buildFromDrawing` 得到（格子颜色与缝 / 搭梭标记都取自 `WeaveState`），§8 `previewTechnique` 保留（测试仍用）；② 界面只列已实现的技法，结、包心戗、虚实戗、合花戗不出现，类型不变 | UX 简报第 4 步：大图对照必须由真实规则生成；未实现的技法藏起来 |
 
 约定：
 - 所有网格都按行存储，**row 0 在最下面**，下标为 `row*warps + warp`。
@@ -283,7 +284,7 @@ interface WeaveEvent {
 - 每一步最多保留 8 条事件。超出的同类事件合并成一条，在 `data.count` 里记数量。
 - 织造层只给出事件码和参数，中英文案由界面层负责。
 
-## 8. 预览接口（九宫格用）
+## 8. 预览接口（小格预览；界面②的大图见 2.3.1）
 ```ts
 export type GridTechnique =
   | { kind: 'outline' } | { kind: 'guan' } | { kind: 'jie' }
@@ -297,7 +298,7 @@ export function previewTechnique(
 ): PreviewResult;   // { warps, rows, cellAspect, palette, cells, placeholder }
 ```
 - 织造层内部生成一块小画布：两种颜色，中间是一条斜边加一段曲边，这样台阶缝也能看到。然后对它套用这个技法。
-- 跑真规则的（与织物同一套代码）：勾（`applyBoundaryOutlines`）、掼（`applyGuan`，颜色取 `guanDefaultColors`）、长短戗 / 木梳戗 / 凤尾戗（`applyBoundaryQiang`）。结、包心戗、虚实戗、合花戗在投稿保底线之后实现，返回 `placeholder: true`，界面标「示意」。
+- 跑真规则的（与织物同一套代码）：勾（`applyBoundaryOutlines`）、掼（`applyGuan`，颜色取 `guanDefaultColors`）、长短戗 / 木梳戗 / 凤尾戗（`applyBoundaryQiang`）。结、包心戗、虚实戗、合花戗的规则还没实现，返回 `placeholder: true`；界面不列这四种（2.3.1）。
 - 小画布分不出恰好 2 个色区和 1 条边界时（极端尺寸）也返回 placeholder。
 
 ## 8.1 画稿到织物（Phase 2–3）

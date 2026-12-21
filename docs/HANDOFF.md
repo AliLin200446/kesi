@@ -708,3 +708,60 @@ Checklist
 - **Also:** key-moment notes enlarged (16 px serif on a soft dark ground) for reading on the loom; card heading 织造凭证 / weaving record; finish composition re-centred so the whole loom stands left of the title.
 - **Left as noted:** crop with expert bend/wave > 0 may include background corners (defaults are 0); 示意 / MVP wording in ② → step 4.
 - Checks: tsc, 170 tests, build; browser at 1600×1000 and 390×844: auto-start at 0.8 steps/s, key moments at 1.8 steps/s with notes, cruise 19.3 steps/s, total 34 s, rush 2.5 s, finish screen, weave again, view bar states, idle uses the same pacing and never shows the finish screen, mounted scroll export (front, finished cloth), getError 0. Screenshots: ~/Applications/kesi-ux3-shots/.
+
+## REVIEW (Step 4 织法 guided, UX brief) — reviewer subagent, 2026-12-20
+
+Scope: the uncommitted tree (new src/weave/guide.ts + guide.test.ts, new src/ui/technique-guide.ts, src/main.ts, src/render/renderer.ts, src/render/shaders/cloth.frag, src/ui/style.css, README.md, docs/SPEC.md, docs/CONTRACT.md 2.3.1, staged deletion of src/ui/technique-grid.ts). I read the code, ran temporary vitest scripts (deleted afterwards), and used the dev server on :5261 read-only: ② at 1335 px and 375×812, `kesi.choose`, ⌘Z.
+
+Checklist
+1. 越界: pass. The changes stay in the declared files. No new dependency. The docs only gain lines.
+2. 契约一致性: pass. No type changes. 2.3.1 has its CHANGELOG row, and §8 is re-labelled. `previewTechnique` is now used only by tests, as the row says.
+3. 边界情况 (temporary scripts plus the browser):
+   - One-colour drawing: `guideTargets` is [], the spotlight is off and the "只有一种颜色" text shows. But a click on the cloth still selects the only region (should 3).
+   - Default flip: choose 留缝 on a boundary, then set 其余交界 → 搭梭. `currentChoice` then reads `join` (must 2).
+   - 留缝 vs 搭梭 crop: [79,58,121,78] has 30 slit cells vs 29, and 1 join cell (must 1).
+   - Undo after a choice at 3/8: the guide returns to 1/8 (should 1).
+   - Drawing change in ①: `commitDrawing` / `replaceDrawing` / `restore` all null the selection and make a new `Regions`, so `syncGuideList` recomputes. There is no stale selection or stale `guideList`. Pass.
+   - Stage changes: the spotlight is on only in ②. `setStage` and `resetVisitor` → `rebuild` → `updateGrid` clear it. Pass.
+4. 禁止伪造: pass, with nit 1. Each preview is the sample cloud built by `buildFromDrawing` after the same `applyChoice` that the visitor's own cloth uses. Cell colours come from `state.color`. Slit gaps and join stitches come from `FLAG_SLIT_RIGHT` / `FLAG_JOIN_RIGHT`. Unimplemented techniques (结, 包心戗, 虚实戗, 合花戗) cannot be reached from the UI: `REGION_CHOICES`/`BOUNDARY_CHOICES` are the only entry points, `applyChoice` can only write woven kinds, and a test checks this.
+5. 常量出处: pass. Only existing craft defaults are used (QIANG_*, GUAN_LEVELS_DEFAULT). No new numbers appear in the UI.
+6. 测试与构建: `npx tsc --noEmit` is clean. `npx vitest run` passes 16 files / 177 tests. `npm run build` is ok (chunk-size warning only). Performance: building the 8 previews takes about 160 ms cold and about 33 ms warm. They are cached on (join, outlineWidth, guanStep, slitMinRun) and built only on ② `updateGrid`. Hover does not call `updateGrid` (pointermove only re-uploads the hilite), and `drawCloud` runs only for new preview objects (WeakSet). Pass.
+7. Dev wording: none in ② (guide copy, notes, the one-colour text). Pass.
+
+**must**
+1. guide.ts:183–216 (`boundaryCrop`) + guide.test.ts:33–36: the 留缝 and 搭梭 pictures are practically identical. This is the very comparison the question asks for (交界留缝还是搭梭). The crop maximises *slit cells* on the plain cloud, and those are 1–2-row staircase steps. A join with interval 4 never triggers on them: in the window 30 slit cells become 29, with 1 join cell. The test only asserts `29 < 30`. The doc comment (guide.ts:179) and README ("joins as stitches across them") promise a visible closing that does not happen. Fix: build the join variant inside `boundaryCrop` too. Pick the window that maximises (slit cells in the plain build − slit cells in the join build), i.e. a stretch with long vertical runs such as the cloud's sides. Tighten the test to something like `slits(join) <= 0.6 * slits(slit)` and ≥ 3 join cells in the crop.
+2. guide.ts:79–82 + main.ts:643–648: an explicit 留缝/搭梭 that equals the current default is stored as "no override". So 细调 → 其余交界 (labelled *other boundaries*) silently flips boundaries the visitor chose by hand. I checked this with a script: choose slit, set default to join, and `currentChoice` reads `join`. The same happens to an explicit 搭梭 when the default goes back to slit. Also, picking 勾/戗 deletes any edge override (guide.ts:86), so a 搭梭 chosen before is lost without notice. Fix: for slit/join, always `a.edges.set(id, …)` (an explicit choice is an override). Or have `onDefaultEdge` first pin the current kind of every boundary in `guideList`/already visited. Update guide.test.ts:72–75, which currently asserts the opposite. Keep an existing override when 勾/戗 is chosen, or say in the note that 勾/戗 reset the edge to the default.
+
+**should**
+1. main.ts:322–327 (`restore`): undo/redo always null the selection, so `updateGrid` jumps back to the first place. In the browser: choose 掼 at 3/8, ⌘Z, and the guide shows 1/8. The place whose choice was undone is no longer highlighted, so the visitor cannot see what changed. Fix: when `s.d.cells` equals the current cells (an assignments-only undo), keep `selection` if its id still exists. Or store the selection in `Snap`.
+2. Spotlight on a boundary (pick.ts:46–58 via main.ts:500–504, cloth.frag:583): only the two cells beside each edge get 255, and everything below 0.75 is greyed and dimmed to 42 %. 戗 teeth (band 12 by default) and most of what the choice changes fall in the dimmed area, so the visitor sees the effect of their choice on their own cloth only in the dark. Fix: for a boundary selection in ②, also mark the cells that `build.techKind`/owner assign to that boundary (expose `owner` from `buildFromDrawing`), or dilate the mask by `bandWidth` into both regions with a value ≥ 0.75 (e.g. 200), keeping the edge at 255.
+3. main.ts:1613–1615 + guide.ts:71–75: a click can select the ground, or in a one-colour drawing the only region. The region question then replaces "这幅图只有一种颜色", and 掼 on a region with no boundary shows as pressed but weaves nothing (script: colours [7,0], 0 cells changed). A choice that looks applied but is not woven goes against the rule. Fix: disable the 掼 card when the region has no boundary (`neighbourColour` returns its own colour), or ignore cloth clicks on such regions.
+4. Narrow screens (style.css `@media (max-width: 759px)` `#guide .more { right: 10px; top: -6px; }`): at 375 px, 细调 overlaps the question (it renders as "搭梭？细调"). The pressed card is also not scrolled into view in the horizontal strip (长短戗, 4th, was off-screen). Fix: on narrow screens make `.more` static (below the header or in the nav row). In `TechniqueGuide.update`, call `this.cards.get(cur)?.scrollIntoView({ inline: 'nearest', block: 'nearest' })` when the target changes.
+5. Accessibility (technique-guide.ts:61–87, 112–125, 159): `.cards` has no group role or label, and a new place or question is not announced. Disabled 戗 cards cannot be focused, so their reason (only in `title`) is unreachable by keyboard or screen reader. Fix: give the h2 an id, set `role="group" aria-labelledby` on `.cards` and `aria-live="polite"` on `.where`. Use `aria-disabled="true"` + `aria-describedby` (and ignore the click) instead of `disabled`. `aria-pressed`, `inert` (idle) and the focus ring are fine. Reduced motion removes the hover lift. Pass.
+
+**nit**
+1. technique-guide.ts:235–240: the faint pick line under every row and the light warp line on every column are constant overlays, not read from WeaveState. Kesi is weft-faced, so warps do not show. They are harmless as a grid guide, but the comment says "warps showing". Drop the warp lines, or call them a grid guide in the comment.
+2. style.css `#guide .gcard canvas { height: 142px; object-fit: cover }`: the canvas is 336×258 but shown at 176×142, so CSS crops about 5 % of the woven picture. Set `aspect-ratio` from the crop, or use `object-fit: contain`.
+3. Stale comments: main.ts:2 "(九宫格)", main.ts:1710 "on the 九宫格 panel" (now 细调), assemble.ts:8–9 "listed in `pending` so the UI says so" (the UI no longer shows pending), guide.ts:179 (see must 1).
+4. technique-guide.ts:122: hovering a card sets the note, but `mouseleave`/`blur` do not restore the current choice's note. Add `b.onmouseleave = b.onblur = () => (this.noteEl.textContent = curNote)`.
+5. main.ts:361: the desktop fit reserves guide height + 96 px. At 1280×788 the visitor's own cloth is about 210 px tall, smaller than the pictures. Consider a `max-height` media query that shrinks the card canvases on short viewports.
+6. The first entry into ② blocks for about 160 ms (cold preview builds). Optional: warm `guidePreviews()` in `requestIdleCallback` after the first rebuild.
+
+**Blockers**: must 1 (the 留缝/搭梭 comparison shows no difference) and must 2 (the default switch silently overrides explicit boundary choices).
+**Not verified**: the whole flow on a touch device, screen-reader output, the spotlight with 背光/backlit, and desktop widths between 760 and 1100 px.
+
+## DONE (Step 4 织法, guided, UX brief) — Claude, 2026-12-20
+
+- **Guided ②** (`src/weave/guide.ts`, `src/ui/technique-guide.ts`, main.ts ② section). One place is highlighted and asked about: a region first (这一块用什么织法？), then a boundary (交界留缝，还是搭梭？). 上一处 / 下一处 step through it; clicking the cloth asks about that place; 全部用默认、跳过 skips everything. The old 九宫格 (`technique-grid.ts`) is deleted.
+- **Large pictures** of the sample cloud, woven by `buildFromDrawing` with each choice: regions 平缂 / 掼, boundaries 留缝 / 搭梭 / 勾 / 长短戗 / 木梳戗 / 凤尾戗. 结, 包心戗, 虚实戗 and 合花戗 are not offered. CONTRACT 2.3.1.
+- **Spotlight** (`uSpot`): the rest of the cloth dims; a boundary stays lit within a 戗 band of its edge.
+- **Review fixes:**
+  - must 1: the close-up is chosen from two real builds (joins first, then open slits), at the default cloth size 240 × 150. On this cloud the rule makes only 1 join at the default interval 6: its slits are 1–2 rows on a curved edge. The 搭梭 note says this; the picture does not pretend otherwise. The test checks that the close-up holds the join(s), and that interval 2 closes more on the same edge. **Open for Ali:** a lower default interval, or a sample with a long straight vertical edge.
+  - must 2: explicit 留缝 / 搭梭 is always stored as an override. 勾 / 戗 keep the boundary's own slit / join. Test added.
+  - should 1: undo keeps the place when only the techniques changed.
+  - should 2: the boundary spotlight band (mask 210, no tint or line).
+  - should 3: 掼 is aria-disabled for a region with no boundary (`guanApplies`).
+  - should 4: narrow 细调 is static; the chosen card scrolls into view on a new place.
+  - should 5: `role=group` + `aria-labelledby`; `aria-live` question; `aria-disabled` keeps cards focusable, with their reason in the note.
+  - nits: no grid lines that do not come from WeaveState; `object-fit: contain`; stale comments; the note returns on leave; previews warm in `requestIdleCallback`. The small own cloth at 1280×788 (nit 5) is left as it is.
+- **Checks:** tsc, 179 tests and build pass. Browser 1600×1000 and 390×844: region and boundary questions, choose → cloth rebuilt (戗 cells), undo stays on 2 / 8, carried into ③. Screenshots: /Users/alilin/Applications/kesi-ux4-shots/.

@@ -73,6 +73,7 @@ uniform float uSourceMix;
 uniform int uHoverRow;
 uniform int uHideUnbeaten;    // on the loom: only beaten weft is cloth; laid weft is drawn as a thread, bare warp as warps
 uniform int uFillIdx;          // draw stage: fill preview colour (hilite 0.25), -1 none
+uniform int uSpot;             // ② guide: 1 = dim all but the selected cells
 
 in vec2 vCell;
 in vec3 vPos;
@@ -578,7 +579,10 @@ float hl(ivec2 c) {
 }
 vec3 hilite(vec3 col, ivec2 c, vec2 f, vec2 cellPx) {
   float h = hl(c);
+  // ② guide: a spotlight on the place being asked about; the rest greys and dims.
+  if (uSpot == 1 && h < 0.75) col = mix(col, vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), 0.55) * 0.42;
   if (h <= 0.0) return col;
+  if (h > 0.75 && h < 0.9) return col; // spotlight band (210): lit as it is, no tint, no line
   if (uFillIdx >= 0 && h < 0.4) {
     // Fill preview: the area the bucket would fill, in its colour, outlined.
     vec3 fc = texelFetch(uPalette, ivec2(uFillIdx, 0), 0).rgb;

@@ -19,6 +19,8 @@ export interface ViewOptions {
   hoverRow: number;
   /** Draw stage: palette index the fill preview shows (hilite value 64), -1 none. */
   fillPreview?: number;
+  /** ② guide: dim everything outside the highlighted place (hilite > 0.75). */
+  spotlight?: boolean;
 }
 
 export interface SilkParams {
@@ -430,6 +432,7 @@ export class Renderer {
     gl.uniform1f(u.uSourceMix, view.sourceMix);
     gl.uniform1i(u.uHoverRow, view.hoverRow);
     gl.uniform1i(u.uFillIdx, view.fillPreview ?? -1);
+    gl.uniform1i(u.uSpot, view.spotlight ? 1 : 0);
     const tails = !!v3 && !loom && v3.showTails !== false && this.tailCount > 0;
     gl.uniform1f(u.uTailWidth, TAIL_WIDTH);
     gl.uniform1f(u.uTailsDrawn, tails ? 1 : 0);

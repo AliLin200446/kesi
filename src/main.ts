@@ -1,10 +1,10 @@
 /**
- * KESI v2 shell: ① 画 draw → ② 技 techniques (九宫格) → ③ 织 weave.
+ * KESI v2 shell: ① 画 draw → ② 织法 techniques (guided) → ③ 织 weave.
  * Everything on screen is derived from the Drawing + Assignments through
  * buildFromDrawing (weave/assemble.ts); the UI only edits those two.
  */
 import GUI from 'lil-gui';
-import type { Assignments, BoundaryTechnique, Drawing, Regions, RegionTechnique } from './contracts';
+import type { Assignments, Drawing, Regions } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
 import { attachOrbitControls, clothSurface, fitOrbit, orbitFrame, orbitPick, orbitRay, type Orbit, type Surface } from './interact/orbit';
 import { AnnotationLayer, pickAnnotations } from './ui/annotations';
@@ -25,7 +25,8 @@ import { buildPacing, PACING, rateAt, type Pacing } from './loom/pacing';
 import { drawScroll, scrollLayout } from './export/mount';
 import { drawSeal, SEAL_SVG } from './ui/seal';
 import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
-import { CARDS, TechniqueGrid, type CardDef } from './ui/technique-grid';
+import { TechniqueGuide } from './ui/technique-guide';
+import { applyChoice, BOUNDARY_CHOICES, cloudPreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, type ChoiceKey, type CloudPreview, type Target } from './weave/guide';
 import { markSelection, pickAt, sameSelection, type Selection } from './interact/pick';
 import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild } from './weave/assemble';
 import { packStateTexture } from './weave/build';
@@ -35,20 +36,17 @@ import { srgbToLinear } from './weave/color';
 import { TAIL_CAP_DEFAULT } from './weave/craft-constants';
 import type { Tail } from './contracts';
 import {
-  GUAN_LEVELS_DEFAULT,
   POCKET_MAX_D_DEFAULT,
   POCKET_MIN_W_DEFAULT,
   RISE_MAX_DEFAULT,
   GUAN_STEP_WIDTH_DEFAULT,
-  JIE_BAND_WIDTH_DEFAULT,
   JOIN_INTERVAL_DEFAULT,
   MAX_PALETTE_SIZE,
   MAX_ROWS,
   MAX_WARPS,
+  QIANG_BAND_WIDTH_DEFAULT,
   OUTLINE_WIDTH_DEFAULT,
   VISUAL_WEFTS_PER_ROW,
-  QIANG_BAND_WIDTH_DEFAULT,
-  QIANG_TOOTH_LENGTH_DEFAULT,
   ROW_RATIO_DEFAULT,
   SLIT_MIN_RUN_DEFAULT,
   SLIT_WIDTH_DEFAULT,
@@ -58,7 +56,7 @@ import { createDrawing, demoCloud, drawingFromImage, floodFill, floodMask, paint
 import { computeRegions } from './weave/regions';
 import { guanDefaultColors } from './weave/guan';
 import { gridSize, type RGBAImage } from './weave/resample';
-import { darkestIndex, paletteToLab } from './weave/techniques';
+import { paletteToLab } from './weave/techniques';
 
 type Stage = 'draw' | 'tech' | 'weave';
 
@@ -324,10 +322,14 @@ function pushUndo(s: Snap = snap()): void {
 }
 function restore(s: Snap): void {
   const resized = s.d.warps !== drawing.warps || s.d.rows !== drawing.rows;
+  // Only the techniques changed: the same places exist, so ② stays on the
+  // place that changed. A different pattern clears the selection.
+  const samePattern = !resized && s.d.cells.every((v, i) => v === drawing.cells[i]);
   drawing = s.d;
   assignments = s.a;
   regions = computeRegions(drawing.cells, drawing.warps, drawing.rows);
-  selection = hover = null;
+  hover = null;
+  if (!samePattern) selection = null;
   // The restored palette may be shorter (an added thread undone): never keep
   // a brush colour that is not on it.
   draw.color = Math.min(draw.color, drawing.palette.length / 3 - 1);
@@ -355,10 +357,13 @@ const fit = () => {
   const d = window.devicePixelRatio || 1;
   const narrow = canvas.clientWidth < 760;
   const l = narrow
-    ? { left: 12, right: 12, top: stage === 'draw' ? 104 : 64, bottom: canvas.clientHeight * 0.46 + 12 }
+    ? { left: 12, right: 12, top: stage === 'draw' ? 104 : 64, bottom: stage === 'tech' ? (guide.el.offsetHeight || 380) + 60 : canvas.clientHeight * 0.46 + 12 }
     // Hung like a picture: centred, a little above the middle, room all round
     // (the panels recede, so the cloth need not dodge them).
-    : stage === 'weave' ? { left: 250, right: 250, top: 70, bottom: 40 } : { left: 300, right: 300, top: 116, bottom: 170 };
+    : stage === 'weave' ? { left: 250, right: 250, top: 70, bottom: 40 }
+    // ② The guide's pictures sit below the cloth.
+    : stage === 'tech' ? { left: 160, right: 160, top: 96, bottom: (guide.el.offsetHeight || 380) + 96 }
+    : { left: 300, right: 300, top: 116, bottom: 170 };
   return fitCamera(extent(), canvas.width, canvas.height, {
     left: l.left * d, right: l.right * d, top: l.top * d, bottom: l.bottom * d,
   });
@@ -399,7 +404,7 @@ function rebuild(refit: boolean): boolean {
     exportVideoBlob: (size: ExportSize = '1080p', scene: ExportScene = 'off') => exportVideo(exportHost, size, () => {}, new AbortController().signal, scene),
     loomVideoFrame: (t: number) => exportHost.renderLoom!(t, 0),
     rebuild, commitDrawing, setStage, useImage, select: (s: Selection) => { selection = s; uploadHilite(); updateGrid(); dirty = true; },
-    applyCard: (key: string) => onCard(CARDS.find((c) => c.key === key)!), markDirty: () => (dirty = true),
+    choose: (key: ChoiceKey) => onChoose(key), markDirty: () => (dirty = true),
   };
   // Debug handles only in development; kesi.loadLoom(url) is documented (README) and stays.
   (window as unknown as { kesi: unknown }).kesi = import.meta.env.DEV ? hooks : { loadLoom: hooks.loadLoom };
@@ -501,6 +506,7 @@ function uploadHilite(): void {
   const mask = new Uint8Array(drawing.warps * drawing.rows);
   if (stage === 'tech') {
     markSelection(mask, regions, drawing.warps, hover, 128);
+    if (selection?.kind === 'boundary') spotlightBand(mask, selection.id);
     markSelection(mask, regions, drawing.warps, selection, 255);
   }
   renderer.uploadHilite(mask, drawing.warps, drawing.rows);
@@ -509,6 +515,34 @@ function uploadHilite(): void {
   if (stage === 'draw' && fillHover !== -1) {
     fillHover = -1;
     updateFillPreview();
+  }
+}
+
+/**
+ * ② spotlight for a boundary: keep lit (value 210, no tint or line) the cells
+ * of its two regions within a 戗 band of the edge, where a choice for it
+ * changes the cloth; the edge itself is marked 255 on top.
+ */
+function spotlightBand(mask: Uint8Array, id: number): void {
+  const b = regions.boundaries[id];
+  if (!b) return;
+  const { warps, rows } = drawing;
+  const q = (assignments.boundaries.get(id) ?? []).find((t) => t.kind === 'qiang') as { bandWidth: number } | undefined;
+  const reach = Math.max(4, q?.bandWidth ?? QIANG_BAND_WIDTH_DEFAULT);
+  const gaps = warps - 1;
+  const rid = regions.regionId;
+  const lit = (w: number, r: number) => {
+    if (w < 0 || w >= warps || r < 0 || r >= rows) return;
+    const i = r * warps + w;
+    if ((rid[i] === b.a || rid[i] === b.b) && mask[i] < 210) mask[i] = 210;
+  };
+  for (const e of b.vEdges) {
+    const r = Math.floor(e / gaps), g = e - r * gaps;
+    for (let dr = -1; dr <= 1; dr++) for (let dw = -reach; dw <= reach + 1; dw++) lit(g + dw, r + dr);
+  }
+  for (const e of b.hEdges) {
+    const r = Math.floor(e / warps), w = e - r * warps;
+    for (let dr = -2; dr <= 3; dr++) for (let dw = -2; dw <= 2; dw++) lit(w + dw, r + dr);
   }
 }
 
@@ -532,88 +566,70 @@ function selectionColors(): [number, number] {
   }
   return [1, 3];
 }
-function activeKeys(): Set<string> {
-  const out = new Set<string>();
-  if (selection?.kind === 'boundary') {
-    for (const t of assignments.boundaries.get(selection.id) ?? []) out.add(t.kind === 'outline' ? 'outline' : t.sub);
-  } else if (selection?.kind === 'region') {
-    const t = assignments.regions.get(selection.id);
-    if (t && t.kind !== 'flat') out.add(t.kind === 'qiang' ? t.sub : t.kind);
+// ---- ② guided choice (weave/guide.ts, ui/technique-guide.ts) ----
+/** The places the guide asks about, for the current regions. */
+let guideList: Target[] = [];
+let guideFor: Regions | null = null;
+const choiceParams = () => ({ guanStep: expert.guanStep, outlineWidth: expert.outlineWidth, join: joinEdge() });
+let previewCache: { key: string; map: Map<ChoiceKey, CloudPreview> } | null = null;
+/** The sample cloud woven with every choice, by the real build; rebuilt when the parameters change. */
+function guidePreviews(): Map<ChoiceKey, CloudPreview> {
+  const p = choiceParams();
+  const key = `${JSON.stringify(p)}|${expert.slitMinRun}`;
+  if (previewCache?.key !== key) {
+    const map = new Map<ChoiceKey, CloudPreview>();
+    for (const c of [...REGION_CHOICES, ...BOUNDARY_CHOICES]) map.set(c.key, cloudPreview(c.key, p, undefined, expert.slitMinRun));
+    previewCache = { key, map };
   }
-  return out;
+  return previewCache.map;
 }
-function selectionLabel(): string {
-  const pal = drawing.palette;
-  const chip = (c: number) => `<i class="chip" style="background:rgb(${pal[c * 3]},${pal[c * 3 + 1]},${pal[c * 3 + 2]})"></i>`;
-  if (selection?.kind === 'region') {
-    const r = regions.regions[selection.id];
-    return `色区 region ${chip(r.color)} ${r.cellCount} cells`;
-  }
-  if (selection?.kind === 'boundary') {
-    const b = regions.boundaries[selection.id];
-    return `边界 boundary ${chip(regions.regions[b.a].color)}|${chip(regions.regions[b.b].color)} ${b.vEdges.length}+${b.hEdges.length} edges`;
-  }
-  return '';
+function syncGuideList(): void {
+  if (guideFor === regions) return;
+  guideFor = regions;
+  guideList = guideTargets(regions);
+  // New regions (a redrawn pattern, undo across a drawing change): the old place may be gone.
+  if (selection && !(selection.kind === 'region' ? regions.regions[selection.id] : regions.boundaries[selection.id])) selection = null;
 }
-function onCard(card: CardDef): void {
-  if (!selection || selection.kind !== card.target) return;
+const guideIndex = () => (selection ? guideList.findIndex((t) => t.kind === selection!.kind && t.id === selection!.id) : -1);
+function onChoose(key: ChoiceKey): void {
+  if (!selection || currentChoice(assignments, selection) === key) return;
   pushUndo();
-  const active = activeKeys().has(card.key);
-  if (selection.kind === 'boundary') {
-    let list = [...(assignments.boundaries.get(selection.id) ?? [])];
-    if (card.key === 'outline') {
-      list = list.filter((t) => t.kind !== 'outline');
-      if (!active) list.push({ kind: 'outline', width: expert.outlineWidth });
-    } else {
-      // One qiang per boundary: picking another replaces it.
-      list = list.filter((t) => t.kind !== 'qiang');
-      if (!active && card.tech.kind === 'qiang' && card.tech.sub !== 'baoxin') {
-        list.push({ kind: 'qiang', sub: card.tech.sub, bandWidth: QIANG_BAND_WIDTH_DEFAULT, tooth: QIANG_TOOTH_LENGTH_DEFAULT } as BoundaryTechnique);
-      }
-    }
-    if (list.length) assignments.boundaries.set(selection.id, list);
-    else assignments.boundaries.delete(selection.id);
-  } else {
-    const r = regions.regions[selection.id];
-    const [nb] = selectionColors();
-    const dark = darkestIndex(lab());
-    let t: RegionTechnique | null = null;
-    if (!active) {
-      if (card.key === 'guan') t = { kind: 'guan', colors: guanDefaultColors(lab(), nb, r.color, GUAN_LEVELS_DEFAULT), stepWidth: expert.guanStep, from: 'all', bias: [0, 0] };
-      else if (card.key === 'jie') t = { kind: 'jie', color: dark, bandWidth: JIE_BAND_WIDTH_DEFAULT };
-      else if (card.key === 'baoxin') t = { kind: 'qiang', sub: 'baoxin', edgeColor: nb, coreColor: r.color, depth: QIANG_BAND_WIDTH_DEFAULT, tooth: QIANG_TOOTH_LENGTH_DEFAULT };
-    }
-    if (t) assignments.regions.set(selection.id, t);
-    else assignments.regions.delete(selection.id);
-  }
+  applyChoice(assignments, regions, drawing.palette, selection, key, choiceParams());
   rebuild(false);
-  if (!active && PENDING_CARDS.has(card.key)) {
-    toast(`${card.zh} 已记录；在投稿保底线之后实现 · recorded; woven after the MVP`);
-  }
 }
-/** Cards whose rules come after the MVP (SPEC §11.1): recorded, not woven. */
-const PENDING_CARDS = new Set(['jie', 'baoxin', 'xushi', 'hehua']);
+function guideStep(d: -1 | 1): void {
+  syncGuideList();
+  const i = guideIndex();
+  selection = guideList[i < 0 ? 0 : Math.max(0, Math.min(guideList.length - 1, i + d))] ?? null;
+  uploadHilite();
+  updateGrid();
+}
 function updateGrid(): void {
-  const ov = selection?.kind === 'boundary' ? assignments.edges.get(selection.id) : undefined;
-  grid.update({
-    selection,
-    label: selectionLabel(),
+  syncGuideList();
+  // ② always has a place highlighted: the first one the guide asks about.
+  if (stage === 'tech' && !selection && guideList.length) {
+    selection = guideList[0];
+    uploadHilite();
+  }
+  const t = selection;
+  view.spotlight = stage === 'tech' && !!t; // nothing to ask about: nothing dimmed
+  dirty = true;
+  const list = t?.kind === 'boundary' ? assignments.boundaries.get(t.id) ?? [] : [];
+  const rt = t?.kind === 'region' ? assignments.regions.get(t.id) : undefined;
+  guide.update({
+    target: t,
+    index: guideIndex(),
+    total: guideList.length,
+    current: t ? currentChoice(assignments, t) : null,
     colors: selectionColors(),
     palette: drawing.palette,
-    active: activeKeys(),
+    previews: stage === 'tech' ? guidePreviews() : null,
     defaultEdge: assignments.defaultEdge.kind,
-    override: ov ? ov.kind : 'default',
-    outlineWidth: selection?.kind === 'boundary'
-      ? ((assignments.boundaries.get(selection.id) ?? []).find((t) => t.kind === 'outline') as { width: 1 | 2 } | undefined)?.width ?? null
-      : null,
-    qiang: selection?.kind === 'boundary'
-      ? ((assignments.boundaries.get(selection.id) ?? []).find((t) => t.kind === 'qiang') as { sub: string; bandWidth: number; tooth: number } | undefined) ?? null
-      : null,
-    horizontalOnly: selection?.kind === 'boundary' && regions.boundaries[selection.id].vEdges.length === 0,
-    guan: (() => {
-      const t = selection?.kind === 'region' ? assignments.regions.get(selection.id) : undefined;
-      return t?.kind === 'guan' ? t.colors : null;
-    })(),
+    outlineWidth: (list.find((x) => x.kind === 'outline') as { width: 1 | 2 } | undefined)?.width ?? null,
+    qiang: (list.find((x) => x.kind === 'qiang') as { bandWidth: number; tooth: number } | undefined) ?? null,
+    guan: rt?.kind === 'guan' ? rt.colors : null,
+    horizontalOnly: t?.kind === 'boundary' && regions.boundaries[t.id].vEdges.length === 0,
+    guanOk: t?.kind === 'region' && guanApplies(regions, t.id),
   });
 }
 const joinEdge = () => ({ kind: 'join' as const, interval: expert.joinInterval, ...(expert.joinMinLength > 0 ? { minLength: expert.joinMinLength } : {}) });
@@ -657,19 +673,13 @@ const drawPanel = new DrawPanel(left, draw, {
 drawPanel.setPalette(drawing.palette);
 drawPanel.setHistory(false, false);
 
-const grid = new TechniqueGrid(left, {
-  onCard,
+const guide = new TechniqueGuide(document.body, {
+  onChoose,
+  onStep: guideStep,
   onDefaultEdge: (k) => {
     if (assignments.defaultEdge.kind === k) return;
     pushUndo();
     assignments.defaultEdge = k === 'slit' ? { kind: 'slit' } : joinEdge();
-    rebuild(false);
-  },
-  onEdgeOverride: (k) => {
-    if (selection?.kind !== 'boundary') return;
-    pushUndo();
-    if (k === 'default') assignments.edges.delete(selection.id);
-    else assignments.edges.set(selection.id, k === 'slit' ? { kind: 'slit' } : joinEdge());
     rebuild(false);
   },
   onOutlineWidth: (w) => {
@@ -707,12 +717,10 @@ const grid = new TechniqueGrid(left, {
     assignments.regions.set(selection.id, { ...t, colors });
     rebuild(false);
   },
-  onClearSelection: () => {
-    selection = null;
-    uploadHilite();
-    updateGrid();
-  },
 });
+
+// Weave the ② pictures while the browser is idle, so the first visit to ② does not wait for them.
+(window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500)))(() => guidePreviews());
 
 // Weave stage controls.
 const weavePanel = document.createElement('section');
@@ -1415,7 +1423,7 @@ recede.add(() => document.getElementById('stats'));
 /** What cannot be seen cannot be focused: the idle screen when not idle, the
  * interface while idle, and panels that have receded. */
 function syncInert(): void {
-  const ui = ['left', 'stages', 'stepnav', 'stats', 'source', 'viewbar'].map((id) => document.getElementById(id));
+  const ui = ['left', 'stages', 'stepnav', 'stats', 'source', 'viewbar', 'guide'].map((id) => document.getElementById(id));
   ui.push(document.querySelector<HTMLElement>('.lil-gui.root'));
   for (const el of ui) if (el) el.inert = idle || el.classList.contains('receded');
   document.getElementById('idle')!.inert = !idle;
@@ -1426,7 +1434,7 @@ function setStage(s: Stage): void {
   document.body.dataset.stage = s;
   stageBtns.forEach((b) => b.classList.toggle('on', b.dataset.stage === s));
   drawPanel.el.hidden = s !== 'draw';
-  grid.el.hidden = s !== 'tech';
+  guide.el.hidden = s !== 'tech';
   weavePanel.hidden = s !== 'weave';
   if (s !== 'weave') annos.clear();
   if (s !== 'weave') {
@@ -1640,8 +1648,9 @@ canvas.addEventListener('pointerup', (e) => {
     const moved = Math.hypot(e.offsetX - down.x, e.offsetY - down.y);
     down = null;
     if (moved < 5) {
+      // Clicking a place on the cloth asks about it; the guide always keeps one highlighted.
       const s = pick(e);
-      selection = sameSel(s, selection) ? null : s;
+      if (s) selection = s;
       uploadHilite();
       updateGrid();
     }
@@ -1681,11 +1690,6 @@ window.addEventListener('keydown', (e) => {
     updateFillPreview(null);
     e.preventDefault();
     return;
-  }
-  if (e.key === 'Escape' && selection) {
-    selection = null;
-    uploadHilite();
-    updateGrid();
   }
   if (idle) {
     if (e.key === 'Enter' && !(e.target as HTMLElement).closest('button')) exitIdle(); // a focused 开始 clicks itself
@@ -1741,7 +1745,7 @@ const reJoin = () => {
 fEdge.add(expert, 'joinInterval', 2, 24, 1).name('搭梭间隔 interval').onChange(reJoin);
 fEdge.add(expert, 'joinMinLength', 0, 80, 1).name('只搭长缝 ≥ rows (0 = all)').onChange(reJoin);
 const fTech = gui.addFolder('技法 techniques');
-// Default for newly applied outlines; each boundary's own width is on the 九宫格 panel.
+// Default for newly applied outlines; each boundary's own width is under ② 细调.
 fTech.add(expert, 'outlineWidth', { '1': 1, '2': 2 }).name('新勾默认宽 new outline width');
 fTech.add(expert, 'guanStep', 1, 8, 0.5).name('掼每级宽 guan step (warps)').onChange(() => {
   for (const [k, t] of assignments.regions) if (t.kind === 'guan') assignments.regions.set(k, { ...t, stepWidth: expert.guanStep });
