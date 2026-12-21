@@ -1,15 +1,18 @@
 /**
  * Weaving data card (SPEC §5.4 / §9.2): deterministic counts only. No hand
  * time, no length or density conversions (SPEC §2, C10). Shuttles and
- * colours are counted apart (C7: one shuttle per shuttle run).
+ * colours are counted apart (C7: one shuttle per shuttle run). Only what a
+ * visitor can read (UX brief, copy pass): colours, shuttles, slits, tails and
+ * the techniques used; warps, rows, picks, segments and the like stay in the
+ * `?debug=1` stats.
  */
 import { WOVEN_QIANG, type DrawingBuild } from '../weave/assemble';
 import type { Assignments, QiangSub } from '../contracts';
 
-export interface CardRow { zh: string; en: string; value: string }
+export interface CardRow { en: string; value: string }
 
-const QIANG_ZH: Record<QiangSub, string> = {
-  changduan: '长短戗', mushu: '木梳戗', fengwei: '凤尾戗', baoxin: '包心戗', xushi: '虚实戗', hehua: '合花戗',
+const QIANG_TERM: Record<QiangSub, string> = {
+  changduan: '长短戗 changduan', mushu: '木梳戗 mushu', fengwei: '凤尾戗 fengwei', baoxin: '包心戗 baoxin', xushi: '虚实戗 xushi', hehua: '合花戗 hehua',
 };
 
 export interface CardInput {
@@ -19,28 +22,22 @@ export interface CardInput {
   slitMinRun: number;
 }
 
-export function dataCardRows({ build: b, runs, slitMinRun }: CardInput): CardRow[] {
-  const c = b.counts, s = b.state;
+export function dataCardRows({ build: b, runs }: CardInput): CardRow[] {
+  const c = b.counts;
   const n = (x: number) => x.toLocaleString('en-US');
   return [
-    { zh: '经线', en: 'warps', value: n(s.warps) },
-    { zh: '设计行', en: 'design rows', value: n(s.rows) },
-    { zh: '色数', en: 'colours', value: n(c.colours) },
-    { zh: '梭子数', en: 'shuttles (one per run)', value: n(runs) },
-    { zh: '引纬次数', en: 'picks (one-way passes)', value: n(c.picks) },
-    { zh: '纬段', en: 'weft segments', value: n(c.segments) },
-    { zh: '缝', en: slitMinRun > 1 ? `slits (≥ ${slitMinRun} rows)` : 'slits', value: n(c.slits) },
-    { zh: '最长缝', en: 'longest slit, rows', value: n(c.longestSlit) },
-    { zh: '搭梭', en: 'joins', value: n(c.joins) },
-    { zh: '线头', en: 'thread tails (2 per run)', value: n(runs * 2) },
+    { en: 'Colours', value: n(c.colours) },
+    { en: 'Shuttles', value: n(runs) },
+    { en: 'Slits', value: n(c.slits) },
+    { en: 'Thread tails', value: n(runs * 2) },
   ];
 }
 
 /** Techniques actually woven, and those recorded but not woven yet (listed apart, never as woven). */
 export function dataCardTechniques({ build: b, assignments: a }: CardInput): { woven: string[]; pending: string[] } {
   const c = b.counts;
-  const woven = ['平缂 plain'];
-  if (c.outlineCells) woven.push('勾 outline');
+  const woven = ['平缂 pingke'];
+  if (c.outlineCells) woven.push('勾 gōu');
   if (c.qiangCells) {
     const subs = new Set<QiangSub>();
     // Only subtypes the build actually wove: on a live boundary that got teeth.
@@ -48,10 +45,11 @@ export function dataCardTechniques({ build: b, assignments: a }: CardInput): { w
       if (!b.regions.boundaries[id] || c.qiangNoTeeth.includes(id)) return;
       for (const t of list) if (t.kind === 'qiang' && WOVEN_QIANG.has(t.sub)) subs.add(t.sub);
     });
-    woven.push(`戗 qiang: ${[...subs].map((x) => QIANG_ZH[x]).join(' · ') || '—'}`);
+    woven.push(...([...subs].map((x) => `${QIANG_TERM[x]} qiang`)));
+    if (!subs.size) woven.push('戗 qiang');
   }
-  if (c.guanCells) woven.push('掼 guan');
-  if (c.joins) woven.push('搭梭 join');
+  if (c.guanCells) woven.push('掼 guàn');
+  if (c.joins) woven.push('搭梭 dasuo');
   const pending: string[] = [];
   if (b.pending.regions.length) pending.push(`${b.pending.regions.length} region technique(s)`);
   if (b.pending.boundaries.length) pending.push(`${b.pending.boundaries.length} boundary technique(s)`);
@@ -67,13 +65,16 @@ export function drawDataCard(ctx: CanvasRenderingContext2D, inp: CardInput, scal
   ctx.fillStyle = '#ece6da';
   ctx.fillRect(0, 0, W, H);
   const serif = '"Noto Serif SC", "Source Han Serif SC", "Songti SC", serif';
-  const mono = 'ui-monospace, "SF Mono", Menlo, monospace';
+  const latin = '"Cormorant Garamond", "Noto Serif SC", serif';
   ctx.fillStyle = '#1d1b18';
-  ctx.font = `600 52px ${serif}`;
-  ctx.fillText('缂丝 · 织造凭证', 80, 120);
-  ctx.font = `22px ${mono}`;
+  ctx.font = `500 56px ${serif}`;
+  ctx.fillText('缂丝', 80, 124);
+  const kw = ctx.measureText('缂丝').width;
+  ctx.font = `italic 40px ${latin}`;
+  ctx.fillText('kesi', 80 + kw + 18, 122);
+  ctx.font = `26px ${latin}`;
   ctx.fillStyle = '#6b655c';
-  ctx.fillText('KESI weaving record — counts from the weaving rules', 80, 160);
+  ctx.fillText('Weaving record', 80, 166);
 
   // The woven colours, one pixel per cell (from the Weave State, top row first).
   const th = 520, tw = Math.round((th * s.warps) / (s.rows * s.cellAspect));
@@ -103,40 +104,34 @@ export function drawDataCard(ctx: CanvasRenderingContext2D, inp: CardInput, scal
 
   // Counts.
   const cx = 780;
-  let y = 250;
+  let y = 280;
   for (const row of dataCardRows(inp)) {
     ctx.fillStyle = '#1d1b18';
-    ctx.font = `30px ${serif}`;
-    ctx.fillText(row.zh, cx, y);
-    ctx.font = `18px ${mono}`;
-    ctx.fillStyle = '#6b655c';
-    ctx.fillText(row.en, cx + 130, y - 4);
-    ctx.font = `600 32px ${mono}`;
-    ctx.fillStyle = '#1d1b18';
+    ctx.font = `34px ${latin}`;
+    ctx.fillText(row.en, cx, y);
+    ctx.font = `500 40px ${latin}`;
     ctx.textAlign = 'right';
     ctx.fillText(row.value, W - 80, y);
     ctx.textAlign = 'left';
     ctx.strokeStyle = 'rgba(29,27,24,0.15)';
     ctx.beginPath();
-    ctx.moveTo(cx, y + 16);
-    ctx.lineTo(W - 80, y + 16);
+    ctx.moveTo(cx, y + 20);
+    ctx.lineTo(W - 80, y + 20);
     ctx.stroke();
-    y += 56;
+    y += 78;
   }
-  const tech = dataCardTechniques(inp);
-  y += 20;
-  ctx.font = `26px ${serif}`;
+  y += 40;
+  ctx.font = `34px ${latin}`;
   ctx.fillStyle = '#1d1b18';
-  ctx.fillText('织法 techniques', cx, y);
-  ctx.font = `20px ${serif}`;
-  y = wrapText(ctx, tech.woven.join('   '), cx, y + 36, W - 80 - cx, 28);
-  if (tech.pending.length) {
-    ctx.fillStyle = '#8a4b2a';
-    wrapText(ctx, `已记录、未织 recorded, not woven: ${tech.pending.join(', ')}`, cx, y + 6, W - 80 - cx, 28);
+  ctx.fillText('Techniques', cx, y);
+  ctx.font = `28px ${serif}`;
+  y += 50;
+  for (const t of dataCardTechniques(inp).woven) {
+    y = wrapText(ctx, t, cx, y, W - 80 - cx, 36) + 42;
   }
-  ctx.font = `16px ${mono}`;
+  ctx.font = `20px ${latin}`;
   ctx.fillStyle = '#6b655c';
-  ctx.fillText('只列计数；不含工时、尺寸或密度换算。 Counts only: no hand time, sizes or densities.', 80, H - 60);
+  ctx.fillText('Counted from the weaving rules.', 80, H - 60);
   ctx.restore();
 }
 

@@ -26,7 +26,8 @@ import { drawScroll, scrollLayout } from './export/mount';
 import { drawSeal, SEAL_SVG } from './ui/seal';
 import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
 import { TechniqueGuide } from './ui/technique-guide';
-import { applyChoice, BOUNDARY_CHOICES, cloudPreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, type ChoiceKey, type CloudPreview, type Target } from './weave/guide';
+import { DEBUG } from './ui/debug';
+import { applyChoice, BOUNDARY_CHOICES, choicePreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, type ChoiceKey, type CloudPreview, type Target } from './weave/guide';
 import { markSelection, pickAt, sameSelection, type Selection } from './interact/pick';
 import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild } from './weave/assemble';
 import { packStateTexture } from './weave/build';
@@ -193,7 +194,7 @@ function applyLoomSource(d: LoomDims): void {
         dirty = true;
       }
     })
-    .catch((err) => toast(`织机模型载入失败 · the loom model could not be loaded: ${(err as Error).message}`));
+    .catch((err) => toast(`The loom model could not be loaded: ${(err as Error).message}`));
 }
 function ensureLoom(): LoomDims | null {
   if (!build) return null;
@@ -445,7 +446,7 @@ function commitDrawing(refit = false): void {
   if (assignments.regions.size + assignments.boundaries.size + assignments.edges.size > 0) {
     const m = remapAssignments(assignments, before, next);
     assignments = m.assignments;
-    if (m.dropped) toast(`${m.dropped} 处技法随色区消失 · ${m.dropped} technique(s) removed with their region`);
+    if (m.dropped) toast(m.dropped === 1 ? 'A technique was removed with its part of the pattern.' : 'Some techniques were removed with their parts of the pattern.');
   }
   selection = hover = null;
   rebuild(refit);
@@ -578,7 +579,7 @@ function guidePreviews(): Map<ChoiceKey, CloudPreview> {
   const key = `${JSON.stringify(p)}|${expert.slitMinRun}`;
   if (previewCache?.key !== key) {
     const map = new Map<ChoiceKey, CloudPreview>();
-    for (const c of [...REGION_CHOICES, ...BOUNDARY_CHOICES]) map.set(c.key, cloudPreview(c.key, p, undefined, expert.slitMinRun));
+    for (const c of [...REGION_CHOICES, ...BOUNDARY_CHOICES]) map.set(c.key, choicePreview(c.key, p, expert.slitMinRun));
     previewCache = { key, map };
   }
   return previewCache.map;
@@ -649,7 +650,7 @@ const drawPanel = new DrawPanel(left, draw, {
       }
     }
     if (n >= MAX_PALETTE_SIZE) {
-      toast(`最多 ${MAX_PALETTE_SIZE} 色 · at most ${MAX_PALETTE_SIZE} threads`);
+      toast(`At most ${MAX_PALETTE_SIZE} threads.`);
       return;
     }
     pushUndo();
@@ -661,8 +662,8 @@ const drawPanel = new DrawPanel(left, draw, {
     drawPanel.setPalette(p);
     rebuild(false);
   },
-  onDemo: () => replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud'),
-  onBlank: () => replaceDrawing(createDrawing(expert.warps, expert.rows), '空白 blank'),
+  onDemo: () => replaceDrawing(demoCloud(expert.warps, expert.rows), 'sample cloud'),
+  onBlank: () => replaceDrawing(createDrawing(expert.warps, expert.rows), 'blank'),
   onImage: () => {
     fileDialogOpen = true; // a visitor choosing a file is still here
     pickImage(useImage, toast, () => (fileDialogOpen = false));
@@ -706,7 +707,7 @@ const guide = new TechniqueGuide(document.body, {
     assignments.regions.set(selection.id, { ...t, colors: guanDefaultColors(lab(), nb, regions.regions[selection.id].color, n) });
     rebuild(false);
     if (assignments.regions.get(selection.id)!.kind === 'guan' && (assignments.regions.get(selection.id) as { colors: number[] }).colors.length < n)
-      toast('色板里中间色不够，级数少于所选 · not enough in-between threads on the palette for that many levels');
+      toast('Not enough in-between threads on the palette for that many shades.');
   },
   onGuanColor: (level, color) => {
     const t = selection?.kind === 'region' ? assignments.regions.get(selection.id) : undefined;
@@ -726,40 +727,38 @@ const guide = new TechniqueGuide(document.body, {
 const weavePanel = document.createElement('section');
 weavePanel.className = 'panel weave';
 weavePanel.innerHTML = `
-  <p class="hint"><span class="zh">通经断纬：每块颜色各用一梭，交界处留下缝。</span><span class="en">Continuous warp, discontinuous weft: one shuttle per colour block, slits where colours meet.</span></p>
+  <p class="hint"><span lang="zh">通经断纬</span> tongjing duanwei <span class="en">— continuous warp, discontinuous weft: one shuttle per colour block, slits where colours meet.</span></p>
   <div class="row view">
-    <button data-v="loom">织机上 on the loom</button>
-    <button data-v="off">下机 off the loom</button>
+    <button data-v="loom">On the loom</button>
+    <button data-v="off">Off the loom</button>
   </div>
   <div class="row col">
-    <button data-t="follow">跟随梭子 follow the shuttle</button>
+    <button data-t="follow">Follow the shuttle</button>
   </div>
-  <details class="slit-more"><summary>缝 · slits</summary>  <p class="note slit-note"><span class="zh">缝：同一行里两色在相邻经线上各自折返，留下的小孔。台阶边界拆成一串短缝，像虚线。戗把一条长缝打碎成许多短缝：一条硬边变成许多小孔。</span><br><span class="en">A slit is where two colours turn back on neighbouring warps in one row. Stepped edges become dotted lines of short slits; 戗 breaks one long slit into many short ones: one hard edge becomes many small holes.</span></p></details>
-  <div class="lbl">织造 weaving</div>
+  <div class="lbl">Weaving</div>
   <div class="row play">
-    <button class="playbtn">▶ 织 weave</button>
-    <button class="mode on" data-mode="regions">分区 regions</button>
-    <button class="mode" data-mode="rows">逐行 rows</button>
+    <button class="playbtn">▶ Weave</button>
+    <button class="mode on" data-mode="regions">By block</button>
+    <button class="mode" data-mode="rows">Row by row</button>
   </div>
-  <div class="row size"><input type="range" min="0" max="1000" step="1" value="1000" class="progress"><output class="progress-out">成品</output></div>
-  <div class="row size"><span class="lbl">速度 speed</span><input type="range" min="0" max="1000" step="1" value="500" class="speed"><output class="speed-out"></output></div>
-  <p class="caption"></p>
-  <div class="regionbars"></div>
+  <div class="row size"><input type="range" min="0" max="1000" step="1" value="1000" class="progress" aria-label="Progress"><output class="progress-out debug-only"></output></div>
+  <div class="row size"><span class="lbl">Speed</span><input type="range" min="0" max="1000" step="1" value="500" class="speed" aria-label="Speed"><output class="speed-out debug-only"></output></div>
+  <p class="caption debug-only"></p>
+  <div class="regionbars debug-only"></div>
   <p class="note mode-note"></p>
-  <div class="lbl">输出 export</div>
+  <div class="lbl">Save</div>
   <div class="export">
-    <div class="row"><select class="exp-scene"><option value="loom">织机上 on the loom</option><option value="off">下机 off the loom</option></select><select class="exp-size"><option value="4K">4K 3840×2160</option><option value="1080p">1080p 1920×1080</option></select></div>
+    <div class="row"><select class="exp-scene" aria-label="Scene"><option value="loom">On the loom</option><option value="off">Off the loom</option></select><select class="exp-size" aria-label="Size"><option value="4K">4K</option><option value="1080p">1080p</option></select></div>
     <div class="row">
-      <button data-exp="front">正面 front</button>
-      <button data-exp="back">背面 back</button>
-      <button data-exp="backlit">逆光 backlit</button>
+      <button data-exp="front">Front</button>
+      <button data-exp="back">Back</button>
+      <button data-exp="backlit">Backlit</button>
     </div>
-    <label class="mount"><input type="checkbox" class="exp-mount"> 立轴装裱 <span class="en">as a hanging scroll</span></label>
+    <label class="mount"><input type="checkbox" class="exp-mount"> Hanging scroll</label>
     <div class="row">
-      <button data-exp="card">凭证卡 record card</button>
-      <button data-exp="video">视频 video · mp4</button>
+      <button data-exp="card">Record card</button>
+      <button data-exp="video">Video</button><span class="note inline">Chrome only</span>
     </div>
-    <p class="note">图片和视频按固定尺寸逐帧离屏渲染。图片是织完的成品（背面总是下机看）。立轴装裱只用于正面和逆光，总是下机的整幅布。视频 24 秒：织机上 = 整幅织一遍，再下机；下机 = 环绕 → 逆光 → 翻面看线头（需要 Chrome）。<br><span class="en">Fixed-size, frame-by-frame renders. Images show the finished cloth (the back is always off the loom). The hanging-scroll mount applies to front and backlit images, always of the cloth off the loom. Video, 24 s: on the loom = the whole cloth woven, then taken off; off the loom = orbit → backlight → turn over to the tails (Chrome).</span></p>
   </div>`;
 left.appendChild(weavePanel);
 const weaveBtns = [...document.querySelectorAll<HTMLButtonElement>('[data-t]')]; // panel (follow) and the view bar
@@ -849,7 +848,7 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
   exporting = true; // before any await: a second click must not start another export
   if (kind === 'video' && !(await canExportVideo(size))) {
     exporting = false;
-    toast('这个浏览器不能编码 H.264 视频，请用 Chrome · this browser cannot encode H.264 video; use Chrome');
+    toast('This browser cannot make the video. Please use Chrome.');
     return;
   }
   const saved = { k: weaving.k, playing: weaving.playing };
@@ -858,7 +857,7 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
   const ac = new AbortController();
   const cover = document.createElement('div');
   cover.className = 'export-cover';
-  cover.innerHTML = `<div>导出中 exporting…</div><progress max="1" value="0"></progress><div class="exp-n"></div>${kind === 'video' ? '<button>取消 cancel</button>' : ''}`;
+  cover.innerHTML = `<div>Exporting…</div><progress max="1" value="0"></progress><div class="exp-n debug-only"></div>${kind === 'video' ? '<button>Cancel</button>' : ''}`;
   cover.querySelector('button')?.addEventListener('click', () => ac.abort());
   document.body.appendChild(cover);
   const bar = cover.querySelector('progress')!, label = cover.querySelector('.exp-n')!;
@@ -879,7 +878,8 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
         label.textContent = `${f} / ${n} frames`;
       }, ac.signal, scene);
       download(blob, scene === 'loom' ? `kesi-loom-weaving-${size}.mp4` : `kesi-orbit-backlight-back-${size}.mp4`);
-      toast(`视频已导出 · video exported (${(blob.size / 1e6).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+      toast('Video saved.');
+      if (DEBUG) console.info(`video ${(blob.size / 1e6).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s`);
     } else if (expMount.checked && kind !== 'back') {
       // 立轴装裱: the cloth off the loom, face-on, mounted as a hanging scroll.
       download(await mountedBlob(await exportImage(exportHost, size, kind, 'off'), size, kind), `kesi-scroll-${kind}-${size}.png`);
@@ -888,8 +888,8 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
       download(await exportImage(exportHost, size, kind, sc), `kesi-${sc === 'loom' ? 'loom-' : ''}${kind}-${size}.png`);
     }
   } catch (err) {
-    if ((err as Error).name === 'AbortError') toast('已取消导出 · export cancelled');
-    else toast(`导出失败 · export failed: ${(err as Error).message}`);
+    if ((err as Error).name === 'AbortError') toast('Export cancelled.');
+    else toast(`Export failed: ${(err as Error).message}`);
   } finally {
     cover.remove();
     weaving.k = saved.k;
@@ -939,7 +939,7 @@ async function mountedBlob(still: Blob, size: ExportSize, view: ImageView): Prom
     document.fonts.load("500 37px 'Noto Serif SC'", '缂丝'),
     document.fonts.load("20px 'Cormorant Garamond'", 'Kesi'),
   ]).catch(() => undefined);
-  drawScroll(c.getContext('2d')!, cloth, L, margin, { zh: '缂丝', en: 'Kesi · continuous warp, discontinuous weft' }, drawSeal);
+  drawScroll(c.getContext('2d')!, cloth, L, margin, { zh: '缂丝', en: 'kesi · continuous warp, discontinuous weft' }, drawSeal);
   cloth.close();
   return new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('PNG encoding failed'))), 'image/png'));
 }
@@ -981,7 +981,7 @@ function startDirected(): void {
   annos.clear();
   weaving.k = 0;
   weaving.playing = true;
-  speedOut.textContent = '自动 paced';
+  speedOut.textContent = 'Auto';
   applyProgress(true);
   updateWeaveUi(true);
   syncViewbar();
@@ -991,7 +991,7 @@ function endDirected(): void {
   director.on = false;
   director.rush = 0;
   weaving.stepsPerSec = speedOf(+speedEl.value);
-  speedOut.textContent = `${weaving.stepsPerSec} 步/s`;
+  speedOut.textContent = speedText();
   syncViewbar();
 }
 /** 加速到完成: what is left takes PACING.finishSeconds. */
@@ -1027,13 +1027,13 @@ viewbar.addEventListener('focusout', (e) => {
   if (!viewbar.contains(e.relatedTarget as Node | null)) setViewbarOpen(false);
 });
 function syncViewbar(): void {
-  const parts: [string, string][] = [
-    toggles.flipped ? ['背面', 'back'] : ['正面', 'front'],
-    toggles.backlit ? ['逆光', 'held to the light'] : ['顺光', 'lit from the front'],
+  const parts = [
+    toggles.flipped ? 'Back' : 'Front',
+    toggles.backlit ? 'Held to the light' : 'Lit from the front',
   ];
-  if (view.showSlits) parts.push(['标缝', 'slits marked']);
-  if (anim.autoRotate) parts.push(['转光', 'light turning']);
-  vbStatus.innerHTML = parts.map(([z, e]) => `${z} <span class="en">${e}</span>`).join('<i>·</i>');
+  if (view.showSlits) parts.push('Slits marked');
+  if (anim.autoRotate) parts.push('Light turning');
+  vbStatus.innerHTML = parts.join('<i>·</i>');
   vbRush.hidden = !(director.on && !director.rush) || finished;
 }
 
@@ -1087,16 +1087,16 @@ finishEl.querySelectorAll<HTMLButtonElement>('[data-f]').forEach((b) => (b.oncli
     startDirected();
   } else if (f === 'share') {
     const file = cardBlob ? new File([cardBlob], 'kesi-weaving-record.png', { type: 'image/png' }) : null;
-    const data = { title: '缂丝 Kesi', text: '我的缂丝织好了 · my kesi, woven pass by pass', url: location.origin + location.pathname };
+    const data = { title: '缂丝 kesi', text: 'My kesi, woven pass by pass.', url: location.origin + location.pathname };
     try {
       if (file && navigator.canShare?.({ files: [file] })) await navigator.share({ ...data, files: [file] });
       else if (navigator.share) await navigator.share(data);
       else {
         await navigator.clipboard.writeText(data.url);
-        toast('链接已复制 · link copied');
+        toast('Link copied.');
       }
     } catch (err) {
-      if ((err as Error).name !== 'AbortError') toast('无法分享 · could not share');
+      if ((err as Error).name !== 'AbortError') toast('Could not share.');
     }
   }
 }));
@@ -1209,7 +1209,7 @@ function applyProgress(full = false): void {
       ? director.pacing.keys.filter((m) => m.step > from && m.step <= k).map((m) => m.event)
       : pickAnnotations(sch.events, from, k, weaving.playing ? weaving.stepsPerSec : 40);
     // From the finished cloth (shownK < 0) only the step landed on is announced.
-    annos.announce(ev, expert.slitMinRun, performance.now());
+    annos.announce(ev, performance.now());
   }
   else if (k < shownK || k < 0) annos.clear();
   writeStepStates(packed, sch ?? { order: new Uint32Array(0), cellStart: new Uint32Array(0), cells: new Uint32Array(0) }, k, s.cellState, full || shownK < 0 ? -1 : shownK);
@@ -1235,14 +1235,16 @@ function updateWeaveUi(force = false): void {
   const sch = schedule;
   const total = sch?.stepCount ?? 0;
   const k = weaving.k;
-  progressOut.textContent = k === null || !sch || k >= total ? '成品' : `${Math.floor(k)} / ${total}`;
+  // Step counts are data: shown only with ?debug=1 (the output is hidden otherwise).
+  progressOut.textContent = k === null || !sch || k >= total ? 'done' : `${Math.floor(k)} / ${total}`;
   if (document.activeElement !== progressEl) progressEl.value = String(k === null || !total ? 1000 : Math.round((Math.min(k, total) / total) * 1000));
-  playBtn.textContent = weaving.playing ? '❚❚ 暂停 pause' : '▶ 织 weave';
+  playBtn.textContent = weaving.playing ? '❚❚ Pause' : '▶ Weave';
   modeBtns.forEach((b) => b.classList.toggle('on', b.dataset.mode === weaving.mode));
   modeNote.innerHTML = weaving.mode === 'regions'
-    ? '<span class="zh">分区推进：每一块只要求它脚下已经织好，像按依赖图执行的分块填充，不是逐行扫描。</span><br><span class="en">Region order: each block only needs the row beneath it woven — a dependency-ordered tile fill, not a scanline.</span>'
-    : '<span class="zh">逐行：整幅自下而上，像扫描线。织成的布和分区推进完全一样，只是过程不同。</span><br><span class="en">Row by row, bottom to top, like a scanline. The finished cloth is identical; only the process differs.</span>';
-  if (!sch || !build || k === null || k >= total) {
+    ? 'Each block waits only for the cloth beneath it.'
+    : 'Row by row, bottom to top. The same cloth, woven another way.';
+  // Schedule captions and region progress are the data layer (?debug=1).
+  if (!DEBUG || !sch || !build || k === null || k >= total) {
     captionEl.innerHTML = '';
     barsEl.innerHTML = '';
     return;
@@ -1263,6 +1265,8 @@ progressEl.oninput = () => {
   updateWeaveUi(true);
 };
 // 0.5 .. 2000 steps/s: at the slow end each pass is shown in full (drop, shed, comb).
+/** Steps per second are data (?debug=1); visitors see the slider only. */
+const speedText = () => (DEBUG ? `${weaving.stepsPerSec} steps/s` : '');
 const speedOf = (v: number) => {
   const x = 0.5 * Math.pow(4000, v / 1000);
   return x < 10 ? Math.round(x * 10) / 10 : Math.round(x);
@@ -1270,7 +1274,7 @@ const speedOf = (v: number) => {
 speedEl.oninput = () => {
   if (director.on) endDirected();
   weaving.stepsPerSec = speedOf(+speedEl.value);
-  speedOut.textContent = `${weaving.stepsPerSec} 步/s`;
+  speedOut.textContent = speedText();
 };
 speedEl.oninput(new Event('input'));
 playBtn.onclick = () => {
@@ -1365,10 +1369,10 @@ const stepnav = document.getElementById('stepnav')!;
 const stepSkip = stepnav.querySelector<HTMLButtonElement>('.skip')!;
 const stepNext = stepnav.querySelector<HTMLButtonElement>('.next')!;
 const vtitle = document.getElementById('vtitle')!;
-const STEP_TEXT: Record<Stage, { zh: string; en: string; next?: [string, string]; skip?: [string, string] }> = {
-  draw: { zh: '画稿', en: 'The pattern, drawn in threads', next: ['下一步 · 选织法', 'next: how it is woven'], skip: ['用示范图样跳过', 'skip with the sample'] },
-  tech: { zh: '织法', en: 'How each part is woven', next: ['下一步 · 上机织', 'next: weave it'], skip: ['全部用默认、跳过', 'use the defaults'] },
-  weave: { zh: '织造', en: 'On the loom' },
+const STEP_TEXT: Record<Stage, { en: string; next?: string; skip?: string }> = {
+  draw: { en: 'Draw the pattern in threads', next: 'Next: choose how it is woven', skip: 'Skip with the sample' },
+  tech: { en: 'Choose how each part is woven', next: 'Next: weave it', skip: 'Use the defaults and skip' },
+  weave: { en: 'On the loom' },
 };
 function syncSteps(): void {
   const i = STAGE_ORDER.indexOf(stage);
@@ -1379,19 +1383,19 @@ function syncSteps(): void {
     else b.removeAttribute('aria-current');
   });
   const t = STEP_TEXT[stage];
-  vtitle.querySelector('.zh')!.textContent = t.zh;
-  vtitle.querySelector('.en')!.textContent = stage === 'weave' && loomUi.view === 'off' ? 'Off the loom' : t.en;
+  // The vertical title is always 缂丝 kesi; the stage line runs across beside it.
+  vtitle.querySelector('.stage')!.textContent = stage === 'weave' && loomUi.view === 'off' ? 'Off the loom' : t.en;
   stepnav.hidden = !t.next;
   if (t.next && t.skip) {
-    stepNext.innerHTML = `${t.next[0]} <span class="en">${t.next[1]}</span>`;
-    stepSkip.innerHTML = `${t.skip[0]} <span class="en">${t.skip[1]}</span>`;
+    stepNext.textContent = t.next;
+    stepSkip.textContent = t.skip;
   }
   placeTitle();
 }
 stepNext.onclick = () => goStage(STAGE_ORDER[STAGE_ORDER.indexOf(stage) + 1]);
 stepSkip.onclick = () => {
   if (stage === 'draw') {
-    replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud');
+    replaceDrawing(demoCloud(expert.warps, expert.rows), 'sample cloud');
     goStage('tech');
   } else if (stage === 'tech') {
     pushUndo(); // skipping is undoable
@@ -1528,7 +1532,7 @@ function useImage(img: RGBAImage, name: string): void {
     toast(`Image failed: ${(err as Error).message}`);
     return;
   }
-  replaceDrawing(d, `${name}  ${img.width}×${img.height} → ${d.palette.length / 3} 色`);
+  replaceDrawing(d, `${name}  ${img.width}×${img.height} → ${d.palette.length / 3} colours`);
 }
 attachImageDrop(document.getElementById('drop')!, useImage, toast);
 
@@ -1725,7 +1729,7 @@ window.addEventListener('keyup', (e) => {
 });
 
 // ---- Expert panel (lil-gui) ----
-const gui = new GUI({ title: '专家 expert' });
+const gui = new GUI({ title: 'Expert' });
 gui.close();
 const redraw = () => (dirty = true);
 let timer = 0;
@@ -1733,69 +1737,69 @@ const later = () => {
   clearTimeout(timer);
   timer = window.setTimeout(() => rebuild(false), 120);
 };
-const fEdge = gui.addFolder('缝与搭梭 slits & joins');
-fEdge.add(expert, 'slitMinRun', 1, 3, 1).name('计数的最短缝 count slits ≥ rows').onChange(later);
-fEdge.add(silk, 'slitWidth', 0, 0.6, 0.01).name('缝宽 slit width').onChange(redraw);
+const fEdge = gui.addFolder('Slits & joins');
+fEdge.add(expert, 'slitMinRun', 1, 3, 1).name('Count slits ≥ rows').onChange(later);
+fEdge.add(silk, 'slitWidth', 0, 0.6, 0.01).name('Slit width').onChange(redraw);
 const reJoin = () => {
   // New join parameters apply to the global switch and every join override.
   if (assignments.defaultEdge.kind === 'join') assignments.defaultEdge = joinEdge();
   for (const [k, v] of assignments.edges) if (v.kind === 'join') assignments.edges.set(k, joinEdge());
   later();
 };
-fEdge.add(expert, 'joinInterval', 2, 24, 1).name('搭梭间隔 interval').onChange(reJoin);
-fEdge.add(expert, 'joinMinLength', 0, 80, 1).name('只搭长缝 ≥ rows (0 = all)').onChange(reJoin);
-const fTech = gui.addFolder('技法 techniques');
+fEdge.add(expert, 'joinInterval', 2, 24, 1).name('搭梭 dasuo interval (rows)').onChange(reJoin);
+fEdge.add(expert, 'joinMinLength', 0, 80, 1).name('Join only slits ≥ rows (0 = all)').onChange(reJoin);
+const fTech = gui.addFolder('Techniques');
 // Default for newly applied outlines; each boundary's own width is under ② 细调.
-fTech.add(expert, 'outlineWidth', { '1': 1, '2': 2 }).name('新勾默认宽 new outline width');
-fTech.add(expert, 'guanStep', 1, 8, 0.5).name('掼每级宽 guan step (warps)').onChange(() => {
+fTech.add(expert, 'outlineWidth', { '1': 1, '2': 2 }).name('勾 gōu default width');
+fTech.add(expert, 'guanStep', 1, 8, 0.5).name('掼 guàn shade width (warps)').onChange(() => {
   for (const [k, t] of assignments.regions) if (t.kind === 'guan') assignments.regions.set(k, { ...t, stepWidth: expert.guanStep });
   later();
 });
-const fCanvas = gui.addFolder('画布 canvas');
-fCanvas.add(expert, 'warps', 40, MAX_WARPS, 1).name('经数 warps (new / import)');
-fCanvas.add(expert, 'rows', 20, MAX_ROWS, 1).name('纬数 rows (new)');
-fCanvas.add(expert, 'imageColours', 2, MAX_PALETTE_SIZE, 1).name('导入色数 import colours');
-fCanvas.add(expert, 'seed', 1, 99, 1).name('k-means seed');
-const fView = gui.addFolder('视图 view');
-fView.add(view, 'showGrid').name('网格 grid').onChange(redraw);
-fView.add(view, 'sourceMix', 0, 1, 0.01).name('画稿 drawing overlay').onChange(redraw);
-fView.add({ reset: () => { Object.assign(cam, fit()); Object.assign(orbit, fitOrbitNow()); dirty = true; } }, 'reset').name('复位 fit view');
-fView.add(shape, 'bend', 0, 1, 0.01).name('弯曲 bend').onChange(redraw);
-fView.add(shape, 'wave', 0, 1, 0.01).name('起伏 ripple').onChange(redraw);
-const fTails = gui.addFolder('背面线头 tails');
-fTails.add(tailOpts, 'show').name('显示线头 show tails').onChange(redraw);
-fTails.add(tailOpts, 'cap', 0, 60000, 500).name('线头上限 LOD cap').onFinishChange(() => {
+const fCanvas = gui.addFolder('Canvas');
+fCanvas.add(expert, 'warps', 40, MAX_WARPS, 1).name('Warps (new / import)');
+fCanvas.add(expert, 'rows', 20, MAX_ROWS, 1).name('Rows (new)');
+fCanvas.add(expert, 'imageColours', 2, MAX_PALETTE_SIZE, 1).name('Import colours');
+fCanvas.add(expert, 'seed', 1, 99, 1).name('K-means seed');
+const fView = gui.addFolder('View');
+fView.add(view, 'showGrid').name('Grid').onChange(redraw);
+fView.add(view, 'sourceMix', 0, 1, 0.01).name('Drawing overlay').onChange(redraw);
+fView.add({ reset: () => { Object.assign(cam, fit()); Object.assign(orbit, fitOrbitNow()); dirty = true; } }, 'reset').name('Fit view');
+fView.add(shape, 'bend', 0, 1, 0.01).name('Bend').onChange(redraw);
+fView.add(shape, 'wave', 0, 1, 0.01).name('Ripple').onChange(redraw);
+const fTails = gui.addFolder('Tails');
+fTails.add(tailOpts, 'show').name('Show tails').onChange(redraw);
+fTails.add(tailOpts, 'cap', 0, 60000, 500).name('LOD cap').onFinishChange(() => {
   applyTailCap();
   if (build) renderStats(build, expert.slitMinRun, tailInfo());
   redraw();
 });
-const fSched = gui.addFolder('分区推进 scheduling');
+const fSched = gui.addFolder('Scheduling');
 const reSched = () => { schedule = null; if (stage === 'weave') { ensureSchedule(); applyProgress(true); } };
-fSched.add(expert, 'riseMax', 1, 30, 1).name('高差上限 rise max (rows)').onChange(reSched);
-fSched.add(expert, 'pocketMinW', 0, 12, 1).name('窄沟宽 pocket < warps').onChange(reSched);
-fSched.add(expert, 'pocketMaxD', 1, 30, 1).name('窄沟深 pocket ≤ rows').onChange(reSched);
-fSched.add(expert, 'sameColour').name('同色优先 same colour first').onChange(reSched);
-const fLight = gui.addFolder('光 light');
-fLight.add(silk, 'mode', { '丝光 silk': 'silk', '平涂 plain colour': 'flat' }).name('渲染 render').onChange(redraw);
-fLight.add(silk, 'lightAzimuth', 0, 360, 1).name('方位 azimuth').onChange(redraw).listen();
-fLight.add(silk, 'lightElevation', 5, 90, 1).name('高度 elevation').onChange(redraw);
-fLight.add(anim, 'rotateSpeed', 1, 90, 1).name('转光 °/s');
-fLight.add(silk, 'lightIntensity', 0, 3, 0.01).name('强度 intensity').onChange(redraw);
-fLight.add(silk, 'ambient', 0, 1, 0.01).name('环境 ambient').onChange(redraw);
-fLight.add(silk, 'sheen', 0, 3, 0.01).name('丝光 sheen').onChange(redraw);
-fLight.add(silk, 'sheenShift', 0, 1, 0.01).name('瓣距 sheen shift').onChange(redraw);
-fLight.add(silk, 'exposure', 0.2, 3, 0.01).name('曝光 exposure').onChange(redraw);
-fLight.add(silk, 'backIntensity', 0.2, 6, 0.01).name('背光强度 back light').onChange(redraw);
-const fThread = gui.addFolder('丝线 thread');
-fThread.add(silk, 'picksPerRow', 2, 8, 2).name('每格细纬 fine wefts/row (look only)').onChange(redraw);
-fThread.add(silk, 'fibers', 3, 24, 1).name('丝数 filaments').onChange(redraw);
-fThread.add(silk, 'relief', 0.1, 2, 0.01).name('起伏 relief').onChange(redraw);
-fThread.add(silk, 'weftFill', 0.7, 1, 0.01).name('纬满 weft fill').onChange(redraw);
-fThread.add(silk, 'twist', 0, 30, 0.5).name('捻角 twist °').onChange(redraw);
-fThread.add(silk, 'dyeJitter', 0, 0.4, 0.005).name('染色不匀 dye jitter').onChange(redraw);
+fSched.add(expert, 'riseMax', 1, 30, 1).name('Rise max (rows)').onChange(reSched);
+fSched.add(expert, 'pocketMinW', 0, 12, 1).name('Pocket narrower than warps').onChange(reSched);
+fSched.add(expert, 'pocketMaxD', 1, 30, 1).name('Pocket deeper than rows').onChange(reSched);
+fSched.add(expert, 'sameColour').name('Same colour first').onChange(reSched);
+const fLight = gui.addFolder('Light');
+fLight.add(silk, 'mode', { Silk: 'silk', 'Plain colour': 'flat' }).name('Render').onChange(redraw);
+fLight.add(silk, 'lightAzimuth', 0, 360, 1).name('Azimuth').onChange(redraw).listen();
+fLight.add(silk, 'lightElevation', 5, 90, 1).name('Elevation').onChange(redraw);
+fLight.add(anim, 'rotateSpeed', 1, 90, 1).name('Light turning °/s');
+fLight.add(silk, 'lightIntensity', 0, 3, 0.01).name('Intensity').onChange(redraw);
+fLight.add(silk, 'ambient', 0, 1, 0.01).name('Ambient').onChange(redraw);
+fLight.add(silk, 'sheen', 0, 3, 0.01).name('Sheen').onChange(redraw);
+fLight.add(silk, 'sheenShift', 0, 1, 0.01).name('Sheen shift').onChange(redraw);
+fLight.add(silk, 'exposure', 0.2, 3, 0.01).name('Exposure').onChange(redraw);
+fLight.add(silk, 'backIntensity', 0.2, 6, 0.01).name('Back light').onChange(redraw);
+const fThread = gui.addFolder('Thread');
+fThread.add(silk, 'picksPerRow', 2, 8, 2).name('Fine wefts/row (look only)').onChange(redraw);
+fThread.add(silk, 'fibers', 3, 24, 1).name('Filaments').onChange(redraw);
+fThread.add(silk, 'relief', 0.1, 2, 0.01).name('Relief').onChange(redraw);
+fThread.add(silk, 'weftFill', 0.7, 1, 0.01).name('Weft fill').onChange(redraw);
+fThread.add(silk, 'twist', 0, 30, 0.5).name('Twist °').onChange(redraw);
+fThread.add(silk, 'dyeJitter', 0, 0.4, 0.005).name('Dye jitter').onChange(redraw);
 // Diagnostic for P0-01 (VIDEO-ANALYSIS): a contrasting warp shows the over/under crossings.
 const warpHex = { warp: '#' + silk.warpColor.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('') };
-fThread.addColor(warpHex, 'warp').name('经线色 warp colour').onChange((v: string) => {
+fThread.addColor(warpHex, 'warp').name('Warp colour').onChange((v: string) => {
   silk.warpColor = [1, 3, 5].map((k) => parseInt(v.slice(k, k + 2), 16) / 255) as [number, number, number];
   redraw();
 });
@@ -1819,7 +1823,7 @@ function resize(): void {
 }
 window.addEventListener('resize', resize);
 resize();
-setSourceName('云纹示范 demo cloud');
+setSourceName('sample cloud');
 rebuild(true);
 // ---- Idle (待机): the first screen, and where the piece returns when nobody
 // is at it (exhibition). The loom weaves the sample cloud on its own, in a
@@ -1864,7 +1868,7 @@ function resetVisitor(): void {
   loomUi.view = 'loom';
   loomUi.m = 0;
   loomUi.follow = false;
-  replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud'); // default techniques too
+  replaceDrawing(demoCloud(expert.warps, expert.rows), 'sample cloud'); // default techniques too
   undoStack.length = 0;
   redoStack.length = 0;
   drawPanel.setHistory(false, false);

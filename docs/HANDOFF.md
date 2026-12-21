@@ -765,3 +765,42 @@ Checklist
   - should 5: `role=group` + `aria-labelledby`; `aria-live` question; `aria-disabled` keeps cards focusable, with their reason in the note.
   - nits: no grid lines that do not come from WeaveState; `object-fit: contain`; stale comments; the note returns on leave; previews warm in `requestIdleCallback`. The small own cloth at 1280×788 (nit 5) is left as it is.
 - **Checks:** tsc, 179 tests and build pass. Browser 1600×1000 and 390×844: region and boundary questions, choose → cloth rebuilt (戗 cells), undo stays on 2 / 8, carried into ③. Screenshots: /Users/alilin/Applications/kesi-ux4-shots/.
+
+## REVIEW (copy / information-hierarchy pass, CONTRACT 2.3.2) — reviewer subagent, 2026-12-21
+
+Scope: the uncommitted tree on v2-integration (README.md, docs/CONTRACT.md, index.html, src/contracts/index.ts, src/export/data-card.ts + export.test.ts, src/main.ts, src/ui/{annotation-text,annotations,draw-panel,hud,schedule-hud,technique-guide}.ts, src/ui/style.css, src/weave/guide.ts + guide.test.ts, new src/ui/debug.ts). I read the diff, grepped for CJK, and used the dev server on :5261 in a new background tab (`?idle=0`, then `&debug=1`): ① idle/title, ② region and boundary questions, ③ weave panel and view bar.
+
+Checklist
+1. 越界: pass. Copy, CSS and the ② swatch only. No new dependency. src/weave/guide.ts is a weave file, allowed in single-agent mode.
+2. 契约一致性: pass. 2.3.2 has its CHANGELOG row; `CONTRACT_VERSION` is now '2.3.2' (it had stayed at 2.3.0 through 2.3.1, so this also fixes that). No type changes in contracts.
+3. 边界情况:
+   - CJK grep over index.html and src/**/*.ts (no tests, no comments): every hit is allowed — 缂丝 title / vertical title / idle h1 / finish h2 / share title / HTML <title> / data-card heading / seal 缂 丝 / scroll mount; 通经断纬 tongjing duanwei (idle, weave hint); terms with pinyin in ② cards, the boundary question, 细调 edge default, annotations (搭梭 dasuo, 戗 qiang, 勾 gōu, 掼 guàn), TECH_NAMES, data-card techniques, three lil-gui labels. `DEFAULT_THREADS[].zh` is no longer read by any UI. No CJK in title / aria-label / alt (checked in the live DOM too). Toasts are English. Pass.
+   - Data layer without `?debug=1` (live DOM): `#stats`, `#hover`, `#source` and all four `.debug-only` elements are `display:none`; the weave panel shows no number; view bar status "Front · Lit from the front"; the schedule caption and region bars are also not filled unless `DEBUG` (main.ts:1247). With `&debug=1`, `html.debug` is set and the stats text is there (stats themselves are still hidden in ① by the older draw-stage rule, style.css:226 — pre-existing). `debug.ts` runs at module evaluation, before main.ts's body builds any UI, and the default (no class) is the hidden state, so there is no flash. Pass.
+   - ② boundary: the question, "Sample swatch: …" caption (hidden for region questions), six captions 中文 + roman + gloss. Screenshot: 留缝 shows one light full-height gap; 搭梭 shows the gap with 3 crossings (rows 6/12/18 at interval 6, as the test asserts: ceil(22/6)−1 = 3). Region previews still use the cloud. Pass.
+   - Removed DOM: no reference left to `.q-en`, `qZh/qEn`, `cloudPreview`, `boundaryCrop`, `CLOSEUP_WARPS`, `.slit-more`, `#stillhere .zh`, `#vtitle .zh` writes or stepnav `.en` spans; `announce(events, now)` has one caller. tsc confirms.
+4. 禁止伪造: pass. `choicePreview` builds the swatch through `applyChoice` + `buildFromDrawing`; `drawCloud` draws slits / joins only from `FLAG_SLIT_RIGHT` / `FLAG_JOIN_RIGHT` and colours from `state.color`. The visitor's own cloth and join interval are untouched (`JOIN_INTERVAL_DEFAULT`, `SWATCH` only feeds previews).
+5. 常量出处: pass. `SWATCH` (48×22, palette 6/3) is a preview layout, not a craft constant. No unverified number in copy.
+6. 测试与构建: `npx tsc --noEmit` clean; `npx vitest run` 16 files / 180 tests pass; `npx vite build` ok (chunk-size warning only).
+
+**must**: none.
+
+**should**
+1. main.ts:878: the export cover writes `${f} / ${n} frames` during video export, a visible count without `?debug=1`. The cover already has a `<progress>` bar. Fix: give `.exp-n` the `debug-only` class (or only fill it when `DEBUG`).
+
+**nit**
+1. data-card.ts:25–33: the card's "Slits" is `c.slits`, which counts only slits ≥ `slitMinRun` rows. The default is 1, so this is right for visitors, but with the expert value at 2–3 the label loses the "(≥ n rows)" it used to carry. `slitMinRun` is now unused in `dataCardRows`; either drop it from the destructure or keep the qualifier when it is > 1.
+2. style.css:68, 126, 178, 201, 362, 437, 451, 456, 519: `.zh` rules for elements that no longer have a `.zh` child (stats, drop, hint, tools, anno, idle line, stillhere). Dead CSS. Also style.css:457 (`body[data-stage='weave'] #stillhere .en` → #8b8d94) now outranks the new `#stillhere .en` colour at :541, so "Still there?" — now the headline — is the dim grey in ③.
+3. technique-guide.ts:191: "2 / 8" counter. I read it as navigation (where you are among the places), not weave data, so it can stay; if the intent is "no numbers at all", use dots.
+4. technique-guide.ts:266–279: at card size the swatch canvas (384 px) is shown about 95 css px wide, so the 6 px slit is ~1.5 px and the 搭梭 crossings are small marks. Honest, but faint; consider PX = 6 with a narrower swatch, or a taller card canvas, if Ali finds it hard to read. Do not widen the marks beyond the cell.
+5. Number outputs that remain visible are control values (brush size, 细调 band / tooth, shade count buttons). Fine as controls; mention only for completeness.
+
+**Not verified**: live weaving annotations (the background tab throttles rAF, so the loom did not advance; checked by code and the annotation test only); the record card rendered on screen (layout checked by arithmetic: with 7 technique lines the last baseline is y = 934 of 1000, right column only, no overlap with the footer at x = 80); 390 px layout of the new horizontal finish heading; screen-reader output.
+
+**Blockers**: none.
+
+## DONE · copy and information pass (2026-12-21, Claude)
+
+- **What:** English UI with kesi terms as 中文 + pinyin; data layer (stats, cursor read-out, drawing name, speed / step counts, schedule captions, export frame count) only with `?debug=1` (`src/ui/debug.ts`); one-to-three-word weaving notes; simpler record card; ② boundary pictures from a straight-edge sample swatch (`SWATCH`, captioned "Sample swatch"), sample cloud and join interval unchanged; open slits drawn light, joins as crossings; finish title above the card. CONTRACT 2.3.2.
+- **Review fixes:** should 1 (export cover frame count) → `.exp-n` is debug-only. Nit 2: 「Still there?」 is light in ③.
+- **Left as is:** nit 1, the card's "Slits" counts slits of at least `slitMinRun` rows (default 1). Nit 3, "2 / 8" is navigation. Nit 4, the swatch marks are accurate and not exaggerated (gap widened to 6 px). Nit 5, the control values are inputs, not data. Old Chinese-text CSS rules are harmless; to clean up later.
+- **Checks:** tsc, 180 tests and build pass. Browser 1600×1000: idle, ①, ②, ③ and finish show no Chinese sentences and no stats; `?debug=1` shows them.

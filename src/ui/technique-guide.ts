@@ -43,8 +43,8 @@ const PX = 8; // preview pixels per warp (the canvas is scaled to the card by CS
 
 export class TechniqueGuide {
   readonly el: HTMLElement;
-  private qZh: HTMLElement;
-  private qEn: HTMLElement;
+  private q: HTMLElement;
+  private sample: HTMLElement;
   private where: HTMLElement;
   private cardsEl: HTMLElement;
   private noteEl: HTMLElement;
@@ -65,34 +65,34 @@ export class TechniqueGuide {
     this.el.id = 'guide';
     this.el.innerHTML = `
       <header aria-live="polite">
-        <h2 class="zh" id="guide-q"></h2>
-        <p class="en q-en"></p>
+        <h2 id="guide-q"></h2>
         <p class="where"></p>
       </header>
       <div class="cards" role="group" aria-labelledby="guide-q"></div>
+      <p class="sample">Sample swatch: two colours, one straight boundary, woven by the same rules.</p>
       <p class="note"></p>
       <div class="nav">
-        <button class="prev">← 上一处 <span class="en">previous</span></button>
+        <button class="prev">← Previous</button>
         <span class="count"></span>
-        <button class="next">下一处 <span class="en">next</span> →</button>
+        <button class="next">Next →</button>
       </div>
-      <details class="more"><summary>细调 <span class="en">fine-tune</span></summary>
-        <div class="row seg outline-width"><span class="lbl">勾宽 outline</span><button data-w="1">1 经</button><button data-w="2">2 经</button></div>
+      <details class="more"><summary>Fine-tune</summary>
+        <div class="row seg outline-width"><span class="lbl">Outline width</span><button data-w="1">1 warp</button><button data-w="2">2 warps</button></div>
         <div class="qiang-params">
-          <div class="row"><span class="lbl">戗带宽 band</span><input type="range" min="2" max="24" step="1" data-p="band"><output data-o="band"></output></div>
-          <div class="row"><span class="lbl">齿长 tooth</span><input type="range" min="1" max="8" step="1" data-p="tooth"><output data-o="tooth"></output></div>
+          <div class="row"><span class="lbl">Band</span><input type="range" min="2" max="24" step="1" data-p="band"><output data-o="band"></output></div>
+          <div class="row"><span class="lbl">Tooth</span><input type="range" min="1" max="8" step="1" data-p="tooth"><output data-o="tooth"></output></div>
         </div>
         <div class="guan-params">
-          <div class="row seg levels"><span class="lbl">掼 级数 levels</span><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button></div>
-          <div class="row"><span class="lbl">每级色线，由外向内：点一级，再点色线 · threads, outside → inside</span></div>
+          <div class="row seg levels"><span class="lbl">Shades</span><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button></div>
+          <div class="row"><span class="lbl">Threads, outside → inside: pick a shade, then a thread</span></div>
           <div class="row guan-chips"></div>
           <div class="row guan-pal"></div>
         </div>
-        <div class="row seg edge-default"><span class="lbl">其余交界 other boundaries</span><button data-k="slit">留缝 slit</button><button data-k="join">搭梭 join</button></div>
+        <div class="row seg edge-default"><span class="lbl">Other boundaries</span><button data-k="slit"><span lang="zh">留缝</span> slit</button><button data-k="join"><span lang="zh">搭梭</span> dasuo</button></div>
       </details>`;
     host.appendChild(this.el);
-    this.qZh = this.el.querySelector('h2')!;
-    this.qEn = this.el.querySelector('.q-en')!;
+    this.q = this.el.querySelector('h2')!;
+    this.sample = this.el.querySelector('.sample')!;
     this.where = this.el.querySelector('.where')!;
     this.cardsEl = this.el.querySelector('.cards')!;
     this.noteEl = this.el.querySelector('.note')!;
@@ -121,7 +121,8 @@ export class TechniqueGuide {
     for (const d of defs) {
       const b = document.createElement('button');
       b.className = 'gcard';
-      b.innerHTML = `<canvas></canvas><span class="cap"><span class="zh">${d.zh}</span><span class="en">${d.en}</span></span>`;
+      b.innerHTML = `<canvas></canvas><span class="cap"><span class="zh" lang="zh">${d.zh}</span><span class="roman">${d.roman}</span>${d.gloss && d.gloss !== d.roman ? `<span class="gloss">${d.gloss}</span>` : ''}</span>`;
+      b.setAttribute('aria-label', `${d.zh} ${d.roman}${d.gloss ? `, ${d.gloss}` : ''}`);
       b.title = d.note;
       b.onclick = () => {
         // aria-disabled, not disabled: the card stays focusable so its reason can be read.
@@ -143,22 +144,20 @@ export class TechniqueGuide {
       this.buildCards(kind === 'region' ? REGION_CHOICES : kind === 'boundary' ? BOUNDARY_CHOICES : []);
     }
     if (!t) {
-      this.qZh.textContent = '这幅图只有一种颜色';
-      this.qEn.textContent = 'One colour only: there is no boundary to choose for.';
+      this.q.textContent = 'One colour only: there is nothing to choose.';
       this.where.textContent = '';
     } else if (t.kind === 'region') {
-      this.qZh.textContent = '这一块用什么织法？';
-      this.qEn.textContent = 'How should this part be woven?';
+      this.q.textContent = 'How should this part be woven?';
     } else {
-      this.qZh.textContent = '交界留缝，还是搭梭？';
-      this.qEn.textContent = 'At this boundary: leave a slit, or join? Or outline it, or let the colours interlock (戗).';
+      this.q.innerHTML = 'At this boundary: <span lang="zh">留缝</span> slit, or <span lang="zh">搭梭</span> dasuo?';
     }
+    this.sample.hidden = t?.kind !== 'boundary';
     if (t) {
       const pal = v.palette;
       const chip = (c: number) => `<i class="chip" style="background:rgb(${pal[c * 3]},${pal[c * 3 + 1]},${pal[c * 3 + 2]})"></i>`;
       this.where.innerHTML = t.kind === 'region'
-        ? `高亮的色区 ${chip(v.colors[1])} <span class="en">the highlighted region</span>`
-        : `高亮的交界 ${chip(v.colors[0])}${chip(v.colors[1])} <span class="en">the highlighted boundary</span>`;
+        ? `${chip(v.colors[1])} the highlighted part`
+        : `${chip(v.colors[0])}${chip(v.colors[1])} the highlighted boundary`;
     }
     const cur = v.current;
     for (const [key, b] of this.cards) {
@@ -166,9 +165,9 @@ export class TechniqueGuide {
       b.setAttribute('aria-pressed', String(key === cur));
       const qiang = key === 'changduan' || key === 'mushu' || key === 'fengwei';
       const why = v.horizontalOnly && qiang
-        ? '这条交界是水平的：戗齿沿纬向，无处出齿 · a horizontal boundary: 戗 teeth run along the weft and cannot leave it'
+        ? 'A horizontal boundary: qiang teeth run along the weft and cannot leave it.'
         : key === 'guan' && !v.guanOk
-          ? '这一块没有相邻的颜色，掼无从由边向内换色 · no neighbouring colour for 掼 to step in from'
+          ? 'No neighbouring colour for guàn to step in from.'
           : '';
       b.setAttribute('aria-disabled', String(!!why));
       b.classList.toggle('off', !!why);
@@ -219,7 +218,7 @@ export class TechniqueGuide {
       const b = document.createElement('button');
       b.className = 'sw' + (k === this.armed ? ' on' : '');
       b.style.background = rgb(c);
-      b.title = `第 ${k + 1} 级 · level ${k + 1}`;
+      b.title = `Shade ${k + 1}`;
       b.onclick = () => {
         this.armed = k;
         this.drawGuan(g, pal);
@@ -238,7 +237,7 @@ export class TechniqueGuide {
   }
 }
 
-/** The woven sample, cell by cell from the build (WeaveState colour and flags): thread colours, open slits as dark gaps, joins as stitches. */
+/** The woven sample, cell by cell from the build (WeaveState colour and flags): thread colours, open slits as light gaps, joins as stitches. */
 function drawCloud(c: HTMLCanvasElement, p: CloudPreview): void {
   const [w0, r0, w1, r1] = p.crop;
   const cw = w1 - w0, ch = r1 - r0;
@@ -257,7 +256,7 @@ function drawCloud(c: HTMLCanvasElement, p: CloudPreview): void {
     }
   }
   // Open slits: the two colours turn back on neighbouring warps and leave a
-  // gap the light comes through. Joins: both colours wrap one warp, so the
+  // gap the light comes through, drawn light. Joins: both colours wrap one warp, so the
   // gap is closed there (a short stitch of both colours across it).
   for (let r = r0; r < r1; r++) {
     const y = Math.round((r1 - 1 - r) * cellH), h = Math.round((r1 - r) * cellH) - y;
@@ -265,14 +264,18 @@ function drawCloud(c: HTMLCanvasElement, p: CloudPreview): void {
       const i = r * p.warps + w;
       const x = (w - w0 + 1) * PX;
       if (p.flags[i] & FLAG_SLIT_RIGHT) {
-        ctx.fillStyle = 'rgba(14,14,18,0.92)';
-        ctx.fillRect(x - 1.5, y, 3, h);
+        // An opening, not a line: light shows through (a dark line would read as 勾).
+        ctx.fillStyle = 'rgba(252,249,242,0.96)';
+        ctx.fillRect(x - 3, y, 6, h);
       } else if (p.flags[i] & FLAG_JOIN_RIGHT) {
+        // The shared warp: each colour's weft crosses the gap and wraps it,
+        // the left one in the upper half of the row, the right one below.
         const a = p.color[i] * 3, b = p.color[i + 1] * 3;
-        ctx.fillStyle = `rgb(${pal[b]},${pal[b + 1]},${pal[b + 2]})`;
-        ctx.fillRect(x - PX / 2, y + h * 0.2, PX / 2, h * 0.6);
+        const half = Math.max(1, Math.round(h / 2));
         ctx.fillStyle = `rgb(${pal[a]},${pal[a + 1]},${pal[a + 2]})`;
-        ctx.fillRect(x, y + h * 0.2, PX / 2, h * 0.6);
+        ctx.fillRect(x - 3, y, PX, half);
+        ctx.fillStyle = `rgb(${pal[b]},${pal[b + 1]},${pal[b + 2]})`;
+        ctx.fillRect(x - PX + 3, y + half, PX, h - half);
       }
     }
   }

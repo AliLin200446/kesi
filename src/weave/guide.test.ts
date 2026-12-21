@@ -4,7 +4,7 @@ import { demoCloud } from './drawing';
 import { FLAG_SLIT_LEFT, FLAG_SLIT_RIGHT } from './state';
 import { computeRegions } from './regions';
 import {
-  applyChoice, BOUNDARY_CHOICES, cloudPreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, type ChoiceKey,
+  applyChoice, BOUNDARY_CHOICES, choicePreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, SWATCH, type ChoiceKey,
 } from './guide';
 
 import { JOIN_INTERVAL_DEFAULT } from './craft-constants';
@@ -12,14 +12,14 @@ import { FLAG_JOIN_RIGHT } from './state';
 
 const P = { guanStep: 2, outlineWidth: 1 as const, join: { kind: 'join' as const, interval: JOIN_INTERVAL_DEFAULT } };
 
-function inCrop(p: ReturnType<typeof cloudPreview>, f: (i: number) => boolean): number {
+function inCrop(p: ReturnType<typeof choicePreview>, f: (i: number) => boolean): number {
   const [w0, r0, w1, r1] = p.crop;
   let n = 0;
   for (let r = r0; r < r1; r++) for (let w = w0; w < w1; w++) if (f(r * p.warps + w)) n++;
   return n;
 }
-const slits = (p: ReturnType<typeof cloudPreview>) => inCrop(p, (i) => (p.flags[i] & (FLAG_SLIT_LEFT | FLAG_SLIT_RIGHT)) !== 0);
-const colourDiff = (a: ReturnType<typeof cloudPreview>, b: ReturnType<typeof cloudPreview>) => inCrop(a, (i) => a.color[i] !== b.color[i]);
+const slits = (p: ReturnType<typeof choicePreview>) => inCrop(p, (i) => (p.flags[i] & (FLAG_SLIT_LEFT | FLAG_SLIT_RIGHT)) !== 0);
+const colourDiff = (a: ReturnType<typeof choicePreview>, b: ReturnType<typeof choicePreview>) => inCrop(a, (i) => a.color[i] !== b.color[i]);
 
 describe('② guide: only woven techniques', () => {
   it('offers 2 region and 6 boundary choices, none of the unwoven ones', () => {
@@ -31,24 +31,29 @@ describe('② guide: only woven techniques', () => {
 });
 
 describe('② guide: large previews come from the real build', () => {
-  const pv = Object.fromEntries([...REGION_CHOICES, ...BOUNDARY_CHOICES].map((c) => [c.key, cloudPreview(c.key, P)])) as Record<ChoiceKey, ReturnType<typeof cloudPreview>>;
+  const pv = Object.fromEntries([...REGION_CHOICES, ...BOUNDARY_CHOICES].map((c) => [c.key, choicePreview(c.key, P)])) as Record<ChoiceKey, ReturnType<typeof choicePreview>>;
 
-  it('slit shows holes at the edge; the close-up holds the joins the real rule makes', () => {
-    expect(slits(pv.slit)).toBeGreaterThan(10);
-    // The sample cloud's curved edge has mostly 1–2-row slits: at the default
-    // interval the rule closes only the longest, and the
-    // close-up is centred on them.
+  it('boundary choices are woven on the sample swatch, region choices on the sample cloud', () => {
+    for (const c of BOUNDARY_CHOICES) expect(pv[c.key].swatch, c.key).toBe(true);
+    for (const c of REGION_CHOICES) expect(pv[c.key].swatch, c.key).toBe(false);
+    expect(pv.slit.warps).toBe(SWATCH.warps);
+  });
+  it('on the swatch, 留缝 is one open slit the full height; 搭梭 closes it at the default interval', () => {
+    // The straight boundary: one open slit on every row.
+    expect(slits(pv.slit)).toBe(2 * SWATCH.rows);
     const joins = inCrop(pv.join, (i) => (pv.join.flags[i] & FLAG_JOIN_RIGHT) !== 0);
-    expect(joins).toBeGreaterThanOrEqual(1);
-    expect(slits(pv.join)).toBeLessThan(slits(pv.slit));
+    // Joins at rows k·interval (the first row stays open): the real rule, not a picture.
+    expect(joins).toBe(Math.ceil(SWATCH.rows / JOIN_INTERVAL_DEFAULT) - 1);
+    expect(joins).toBeGreaterThanOrEqual(3);
+    expect(slits(pv.join)).toBe(2 * (SWATCH.rows - joins));
   });
   it('a shorter join interval closes more of the same edge (the rule, not a picture)', () => {
-    const j2 = cloudPreview('join', { ...P, join: { kind: 'join', interval: 2 } });
+    const j2 = choicePreview('join', { ...P, join: { kind: 'join', interval: 3 } });
     const count = (p: typeof j2) => inCrop(p, (i) => (p.flags[i] & FLAG_JOIN_RIGHT) !== 0);
     expect(count(j2)).toBeGreaterThan(count(pv.join));
     expect(slits(j2)).toBeLessThan(slits(pv.join));
   });
-  it('勾 and each 戗 change the colours at the edge; 掼 changes the cloud', () => {
+  it('勾 and each 戗 change the colours at the boundary; 掼 changes the cloud', () => {
     for (const k of ['outline', 'changduan', 'mushu', 'fengwei'] as const) expect(colourDiff(pv[k], pv.slit), k).toBeGreaterThan(5);
     expect(colourDiff(pv.guan, pv.plain)).toBeGreaterThan(50);
     // The three 戗 differ from each other.
@@ -63,7 +68,7 @@ describe('② guide: large previews come from the real build', () => {
       expect(w1).toBeLessThanOrEqual(p.warps);
       expect(r1).toBeLessThanOrEqual(p.rows);
       expect(w1 - w0).toBeGreaterThan(20);
-      expect(r1 - r0).toBeGreaterThan(10);
+      expect(r1 - r0).toBeGreaterThanOrEqual(SWATCH.rows);
     }
   });
 });

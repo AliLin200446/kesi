@@ -8,7 +8,7 @@
  * gap g lies between warps g and g + 1. Colours are palette indices.
  */
 
-export const CONTRACT_VERSION = '2.3.0';
+export const CONTRACT_VERSION = '2.3.2';
 
 // ---- §3.1 Drawing ----
 

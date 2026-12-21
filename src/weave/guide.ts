@@ -8,17 +8,20 @@
  * contract still records them; SPEC §11.1).
  *
  * One function applies a choice to the assignments — used both for the
- * visitor's own drawing and for the large previews, which weave the sample
- * cloud with each choice through the same build (buildFromDrawing). No
- * preview is drawn by hand.
+ * visitor's own drawing and for the large previews, woven through the same
+ * build (buildFromDrawing). No preview is drawn by hand. Region choices are
+ * shown on the sample cloud; boundary choices on a sample swatch — two
+ * colours with one straight vertical boundary — where a 搭梭 join has long
+ * slits to close (the cloud's curved edge has mostly 1–2-row slits, which
+ * the default interval leaves open).
  */
 import type { Assignments, BoundaryTechnique, EdgeHandling, Regions } from '../contracts';
 import { buildFromDrawing, emptyAssignments } from './assemble';
 import { GUAN_LEVELS_DEFAULT, QIANG_BAND_WIDTH_DEFAULT, QIANG_TOOTH_LENGTH_DEFAULT } from './craft-constants';
-import { demoCloud } from './drawing';
+import type { Drawing } from '../contracts';
+import { createDrawing, demoCloud } from './drawing';
 import { guanDefaultColors } from './guan';
 import { computeRegions } from './regions';
-import { FLAG_JOIN_RIGHT, FLAG_SLIT_RIGHT } from './state';
 import { paletteToLab } from './techniques';
 
 export type RegionChoice = 'plain' | 'guan';
@@ -26,19 +29,20 @@ export type BoundaryChoice = 'slit' | 'join' | 'outline' | 'changduan' | 'mushu'
 export type ChoiceKey = RegionChoice | BoundaryChoice;
 export type Target = { kind: 'region' | 'boundary'; id: number };
 
-export interface ChoiceDef { key: ChoiceKey; zh: string; en: string; note: string }
+/** `zh` + `roman` (pinyin, or the English the term is known by) name a kesi term; `gloss` is a short English meaning. */
+export interface ChoiceDef { key: ChoiceKey; zh: string; roman: string; gloss: string; note: string }
 
 export const REGION_CHOICES: ChoiceDef[] = [
-  { key: 'plain', zh: '平缂', en: 'plain', note: '一色一梭，平平织满 · one colour, one shuttle, woven flat' },
-  { key: 'guan', zh: '掼', en: 'stepped shading', note: '由边向内，一级一级换色 · colour steps inward, level by level' },
+  { key: 'plain', zh: '平缂', roman: 'pingke', gloss: 'plain weave', note: 'One colour, one shuttle, woven flat.' },
+  { key: 'guan', zh: '掼', roman: 'guàn', gloss: 'stepped shading', note: 'The colour steps inward from the edge, shade by shade.' },
 ];
 export const BOUNDARY_CHOICES: ChoiceDef[] = [
-  { key: 'slit', zh: '留缝', en: 'slit', note: '两色各自折返，交界留下小孔 · both colours turn back; small holes remain' },
-  { key: 'join', zh: '搭梭', en: 'join', note: '长缝每隔几行两色共绕一根经线，缝合上；这朵云的边是曲线，缝多只有一两行，搭梭只缝上最长的 · on long slits both colours wrap one warp every few rows; this cloud\'s curved edge has mostly 1–2-row slits, so only the longest are closed' },
-  { key: 'outline', zh: '勾', en: 'outline', note: '沿交界勾一道深色线 · a dark line along the boundary' },
-  { key: 'changduan', zh: '长短戗', en: 'long-short qiang', note: '长短齿交错伸进对方 · long and short teeth interlock' },
-  { key: 'mushu', zh: '木梳戗', en: 'comb qiang', note: '等长的齿，像梳子 · even teeth, like a comb' },
-  { key: 'fengwei', zh: '凤尾戗', en: 'phoenix-tail qiang', note: '长短不一的笔触，像羽尾 · strokes of varied length, like tail feathers' },
+  { key: 'slit', zh: '留缝', roman: 'slit', gloss: 'left open', note: 'Both colours turn back on neighbouring warps; a slit stays open between them.' },
+  { key: 'join', zh: '搭梭', roman: 'dasuo', gloss: 'join', note: 'Every few rows both colours wrap one shared warp, closing the slit.' },
+  { key: 'outline', zh: '勾', roman: 'gōu', gloss: 'outline', note: 'A dark line woven along the boundary.' },
+  { key: 'changduan', zh: '长短戗', roman: 'changduan qiang', gloss: 'long and short teeth', note: 'Long and short teeth of each colour reach into the other.' },
+  { key: 'mushu', zh: '木梳戗', roman: 'mushu qiang', gloss: 'comb teeth', note: 'Even teeth, like a comb.' },
+  { key: 'fengwei', zh: '凤尾戗', roman: 'fengwei qiang', gloss: 'phoenix-tail strokes', note: 'Strokes of varied length, like tail feathers.' },
 ];
 
 export interface ChoiceParams {
@@ -131,6 +135,8 @@ export function guideTargets(reg: Regions, max = 4): Target[] {
 
 export interface CloudPreview {
   key: ChoiceKey;
+  /** Woven on the sample swatch (boundary choices), not the sample cloud. */
+  swatch: boolean;
   warps: number;
   rows: number;
   cellAspect: number;
@@ -142,8 +148,10 @@ export interface CloudPreview {
   crop: [number, number, number, number];
 }
 
-/** The size of the default cloth, so the previews show what the visitor's sample cloud gets. */
+/** The size of the default cloth, so region previews show what the visitor's sample cloud gets. */
 export const PREVIEW_CLOUD = { warps: 240, rows: 150 };
+/** The sample swatch for boundary choices: two colours, one straight vertical boundary down the middle. */
+export const SWATCH = { warps: 48, rows: 22, left: 6, right: 3 }; // indigo | madder: an open slit (light) shows against both
 
 /** The sample cloud's body (the largest moon-white region) and its boundary with the ground. */
 export function cloudSubject(reg: Regions): { region: number; boundary: number } {
@@ -154,69 +162,37 @@ export function cloudSubject(reg: Regions): { region: number; boundary: number }
   return { region: body.id, boundary: bnd ? bnd.id : 0 };
 }
 
-/** Weave the sample cloud with `key` on its body or its edge, through the real build. */
-export function cloudPreview(key: ChoiceKey, p: Omit<ChoiceParams, 'guanColors'>, size = PREVIEW_CLOUD, slitMinRun = 2): CloudPreview {
-  const d = demoCloud(size.warps, size.rows);
-  const reg = computeRegions(d.cells, d.warps, d.rows);
-  const subj = cloudSubject(reg);
-  const a = emptyAssignments();
-  const isRegion = REGION_CHOICES.some((c) => c.key === key);
-  const target: Target = isRegion ? { kind: 'region', id: subj.region } : { kind: 'boundary', id: subj.boundary };
-  applyChoice(a, reg, d.palette, target, key, p);
-  const b = buildFromDrawing(d, a, { slitMinRun }, reg);
-  const s = b.state;
-  // Region choices: the whole cloud. Boundary choices: one close-up of its edge.
-  const r = reg.regions[subj.region];
-  let crop: [number, number, number, number];
-  if (isRegion) {
-    const [w0, r0, w1, r1] = r.bbox;
-    const m = 3;
-    crop = [Math.max(0, w0 - m), Math.max(0, r0 - m), Math.min(d.warps, w1 + m), Math.min(d.rows, r1 + m)];
-  } else crop = boundaryCrop(reg, subj, d.warps, d.rows, s.cellAspect, slitMinRun, p.join);
-  return { key, warps: s.warps, rows: s.rows, cellAspect: s.cellAspect, color: s.color, flags: s.flags, palette: d.palette, crop };
+/** The sample swatch's drawing (default palette: indigo left, madder right). */
+export function sampleSwatch(): Drawing {
+  const d = createDrawing(SWATCH.warps, SWATCH.rows);
+  for (let r = 0; r < d.rows; r++)
+    for (let w = 0; w < d.warps; w++) d.cells[r * d.warps + w] = w < d.warps / 2 ? SWATCH.left : SWATCH.right;
+  return d;
 }
 
-const cropCache = new Map<string, [number, number, number, number]>();
-export const CLOSEUP_WARPS = 44;
 /**
- * The close-up for boundary choices, the same for all six so they compare
- * like for like: the window on the cloud's edge where the real join rule
- * closes the most slits (the first priority), then where the most slits are
- * open. Counted from two real builds, plain and joined.
+ * Weave a preview of `key` through the real build: a region choice on the
+ * sample cloud's body (the whole cloud shown), a boundary choice on the
+ * sample swatch's one boundary (the whole swatch shown).
  */
-function boundaryCrop(
-  reg: Regions, subj: { region: number; boundary: number }, warps: number, rows: number, aspect: number, slitMinRun: number, join: EdgeHandling,
-): [number, number, number, number] {
-  const key = `${warps}x${rows}|${slitMinRun}|${JSON.stringify(join)}`;
-  const hit = cropCache.get(key);
-  if (hit) return hit;
-  const d = demoCloud(warps, rows);
-  const open = buildFromDrawing(d, emptyAssignments(), { slitMinRun }, reg).state.flags;
-  const joined = buildFromDrawing(d, emptyAssignments(join), { slitMinRun }, reg).state.flags;
-  const bnd = reg.boundaries[subj.boundary];
-  const id = reg.regionId;
-  // Only the cloud's own edge (the ring inside it has slits too).
-  const onEdge = (i: number) => {
-    const x = id[i], y = id[i + 1];
-    return (x === bnd.a && y === bnd.b) || (x === bnd.b && y === bnd.a);
-  };
-  const cw = CLOSEUP_WARPS, ch = Math.round((cw / aspect) * 0.75);
-  // Summed-area table of the score: a join 1000, an open slit 1.
-  const W = warps + 1;
-  const S = new Int32Array(W * (rows + 1));
-  for (let r = 0; r < rows; r++)
-    for (let w = 0; w < warps; w++) {
-      const i = r * warps + w;
-      let v = 0;
-      if (w < warps - 1 && onEdge(i)) v = (joined[i] & FLAG_JOIN_RIGHT ? 1000 : 0) + (open[i] & FLAG_SLIT_RIGHT ? 1 : 0);
-      S[(r + 1) * W + w + 1] = v + S[r * W + w + 1] + S[(r + 1) * W + w] - S[r * W + w];
-    }
-  let best: [number, number, number, number] = [0, 0, cw, ch], bestN = -1;
-  for (let r0 = 0; r0 + ch <= rows; r0++)
-    for (let w0 = 0; w0 + cw <= warps; w0++) {
-      const n = S[(r0 + ch) * W + w0 + cw] - S[r0 * W + w0 + cw] - S[(r0 + ch) * W + w0] + S[r0 * W + w0];
-      if (n > bestN) { bestN = n; best = [w0, r0, w0 + cw, r0 + ch]; }
-    }
-  cropCache.set(key, best);
-  return best;
+export function choicePreview(key: ChoiceKey, p: Omit<ChoiceParams, 'guanColors'>, slitMinRun = 2): CloudPreview {
+  const isRegion = REGION_CHOICES.some((c) => c.key === key);
+  const d = isRegion ? demoCloud(PREVIEW_CLOUD.warps, PREVIEW_CLOUD.rows) : sampleSwatch();
+  const reg = computeRegions(d.cells, d.warps, d.rows);
+  const a = emptyAssignments();
+  let crop: [number, number, number, number];
+  let target: Target;
+  if (isRegion) {
+    const subj = cloudSubject(reg);
+    target = { kind: 'region', id: subj.region };
+    const [w0, r0, w1, r1] = reg.regions[subj.region].bbox;
+    const m = 3;
+    crop = [Math.max(0, w0 - m), Math.max(0, r0 - m), Math.min(d.warps, w1 + m), Math.min(d.rows, r1 + m)];
+  } else {
+    target = { kind: 'boundary', id: 0 };
+    crop = [0, 0, d.warps, d.rows];
+  }
+  applyChoice(a, reg, d.palette, target, key, p);
+  const s = buildFromDrawing(d, a, { slitMinRun }, reg).state;
+  return { key, swatch: !isRegion, warps: s.warps, rows: s.rows, cellAspect: s.cellAspect, color: s.color, flags: s.flags, palette: d.palette, crop };
 }

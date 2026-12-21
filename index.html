@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>KESI 缂丝 · 通经断纬</title>
+    <title>缂丝 kesi · continuous warp, discontinuous weft</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -15,46 +15,46 @@
   <body>
     <canvas id="fabric"></canvas>
     <header id="title">
-      <span class="zh">缂丝</span><span class="en">KESI — continuous warp, discontinuous weft</span>
+      <span class="zh" lang="zh">缂丝</span><span class="en">kesi — continuous warp, discontinuous weft</span>
     </header>
-    <nav id="stages" aria-label="步骤 steps">
-      <button data-stage="draw"><b>一</b> 画 <span class="en">draw</span></button><i class="link"></i>
-      <button data-stage="tech"><b>二</b> 织法 <span class="en">technique</span></button><i class="link"></i>
-      <button data-stage="weave"><b>三</b> 织 <span class="en">weave</span></button>
+    <nav id="stages" aria-label="steps">
+      <button data-stage="draw"><b>1</b> Draw</button><i class="link"></i>
+      <button data-stage="tech"><b>2</b> Techniques</button><i class="link"></i>
+      <button data-stage="weave"><b>3</b> Weave</button>
     </nav>
-    <div id="vtitle" aria-hidden="true"><div class="zh"></div><div class="en"></div></div>
-    <nav id="stepnav" aria-label="下一步 next step">
+    <div id="vtitle" aria-hidden="true"><div class="zh" lang="zh">缂丝</div><div class="en"><span class="term">kesi</span><span class="stage"></span></div></div>
+    <nav id="stepnav" aria-label="next step">
       <button class="skip"></button>
       <button class="next"></button>
     </nav>
     <div id="viewbar">
-      <div class="toggles" role="group" aria-label="看布 how the cloth is seen">
-        <button data-t="backlit">逆光 <span class="en">hold to the light</span></button>
-        <button data-t="flipped">翻面 <span class="en">turn over</span></button>
-        <button data-t="slits">标缝 <span class="en">mark slits</span></button>
-        <button data-t="rotate">转光 <span class="en">turn the light</span></button>
+      <div class="toggles" role="group" aria-label="how the cloth is seen">
+        <button data-t="backlit">Hold to the light</button>
+        <button data-t="flipped">Turn over</button>
+        <button data-t="slits">Mark slits</button>
+        <button data-t="rotate">Turn the light</button>
       </div>
       <button class="status" aria-expanded="false"></button>
-      <button class="rush">加速到完成 <span class="en">finish now</span></button>
+      <button class="rush">Finish now</button>
     </div>
-    <section id="finish" aria-label="织好了 woven">
-      <div class="ft"><h2 class="zh">你的缂丝织好了</h2><p class="en">Your kesi is woven.</p></div>
-      <figure class="card"><img alt="织造凭证卡 the weaving record"><div class="seal"></div></figure>
+    <section id="finish" aria-label="woven">
+      <div class="ft"><h2>Your <span lang="zh">缂丝</span> kesi is woven.</h2></div>
+      <figure class="card"><img alt="the weaving record"><div class="seal"></div></figure>
       <div class="actions">
-        <button data-f="image">保存图片 <span class="en">save the image</span></button>
-        <button data-f="card">保存凭证卡 <span class="en">save the record</span></button>
-        <button data-f="share">分享 <span class="en">share</span></button>
-        <button data-f="again">再织一遍 <span class="en">weave it again</span></button>
+        <button data-f="image">Save the image</button>
+        <button data-f="card">Save the record</button>
+        <button data-f="share">Share</button>
+        <button data-f="again">Weave it again</button>
       </div>
     </section>
-    <div id="stillhere" role="status" aria-live="polite"><div class="zh">还在吗？</div><div class="en">Still there?</div><div class="sub">动一下鼠标或按任意键继续 · move or press any key to stay</div></div>
-    <section id="idle" aria-label="缂丝 kesi">
-      <div class="vt"><h1 class="zh">缂丝<span class="colon">：</span>通经断纬</h1></div>
+    <div id="stillhere" role="status" aria-live="polite"><div class="en">Still there?</div><div class="sub">Move or press any key to stay.</div></div>
+    <section id="idle" aria-label="kesi">
+      <div class="vt"><h1 class="zh" lang="zh">缂丝</h1></div>
       <div class="side">
-        <p class="en title-en">Kesi — continuous warp, discontinuous weft</p>
-        <p class="zh line">画一幅图样，选择织法，看它在织机上一梭一梭织成。</p>
+        <p class="en title-en"><span class="term">kesi</span></p>
+        <p class="en term-line"><span lang="zh">通经断纬</span> tongjing duanwei <span class="gloss">— continuous warp, discontinuous weft</span></p>
         <p class="en line">Draw a pattern, choose how each part is woven, and watch it woven on the loom, pass by pass.</p>
-        <button class="begin"><span class="zh">开始</span> <span class="en">Begin</span></button>
+        <button class="begin"><span class="en">Begin</span></button>
       </div>
     </section>
     <aside id="left"></aside>
@@ -64,7 +64,7 @@
     <div id="hover"></div>
     <div id="source"></div>
     <div id="toast"></div>
-    <div id="drop"><span class="zh">放入画稿</span><span class="en">drop an image to weave it</span></div>
+    <div id="drop"><span class="en">Drop an image to weave it</span></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -40,32 +40,34 @@ describe('data card: counts only', () => {
   const b = buildFromDrawing(demoCloud(96, 60), emptyAssignments(), { slitMinRun: 1 });
   const inp = { build: b, assignments: emptyAssignments(), runs: computeRuns(b.state.segments).count, slitMinRun: 1 };
   it('lists counts as the build gives them, shuttles and colours apart', () => {
-    const rows = Object.fromEntries(dataCardRows(inp).map((r) => [r.zh, r.value]));
-    expect(rows['经线']).toBe('96');
-    expect(rows['设计行']).toBe(String(b.state.rows));
-    expect(rows['引纬次数']).toBe(b.counts.picks.toLocaleString('en-US'));
-    expect(rows['梭子数']).toBe(String(inp.runs));
-    expect(rows['色数']).toBe(String(b.counts.colours));
-    expect(rows['线头']).toBe(String(inp.runs * 2));
+    const rows = Object.fromEntries(dataCardRows(inp).map((r) => [r.en, r.value]));
+    expect(Object.keys(rows)).toEqual(['Colours', 'Shuttles', 'Slits', 'Thread tails']);
+    expect(rows.Shuttles).toBe(String(inp.runs));
+    expect(rows.Colours).toBe(String(b.counts.colours));
+    expect(rows.Slits).toBe(String(b.counts.slits));
+    expect(rows['Thread tails']).toBe(String(inp.runs * 2));
   });
   it('has no time, length or density words', () => {
     const text = JSON.stringify(dataCardRows(inp)) + JSON.stringify(dataCardTechniques(inp));
     expect(text).not.toMatch(/小时|分钟|时长|hour|minute|cm|mm|厘米|毫米|密度|density|≈/i);
   });
   it('plain weave only when nothing else is woven', () => {
-    expect(dataCardTechniques(inp)).toEqual({ woven: ['平缂 plain'], pending: [] });
+    expect(dataCardTechniques(inp)).toEqual({ woven: ['平缂 pingke'], pending: [] });
   });
 });
 
 describe('annotation text', () => {
-  it('every kind the scheduler emits has bilingual words; merged events show the count', () => {
+  it('every kind the scheduler emits has 1–3 English words, no numbers; kesi terms in Chinese', () => {
     const kinds: WeaveEvent['kind'][] = ['run-start', 'run-end', 'wait-below', 'join', 'slit-long', 'qiang', 'outline', 'guan-step'];
     for (const kind of kinds) {
-      const t = annotationText({ step: 0, row: 0, kind, warp: 0 }, 1)!;
-      expect(t.zh.length).toBeGreaterThan(0);
-      expect(t.en.length).toBeGreaterThan(0);
+      const t = annotationText({ step: 0, row: 0, kind, warp: 0, data: { count: 5 } })!;
+      const words = t.en.split(/\s+/).filter((w) => !['the', 'for', 'a'].includes(w.toLowerCase()));
+      expect(words.length).toBeGreaterThan(0);
+      expect(words.length).toBeLessThanOrEqual(3);
+      expect(t.en).not.toMatch(/[0-9\u4e00-\u9fff]/);
+      if (t.term) expect(t.term).toMatch(/^[\u4e00-\u9fff]+$/);
     }
-    expect(annotationText({ step: 0, row: 0, kind: 'run-start', warp: 0, data: { count: 5 } }, 1)!.zh).toContain('×5');
+    expect(annotationText({ step: 0, row: 0, kind: 'join', warp: 0 })).toEqual({ term: '搭梭', en: 'dasuo' });
   });
 });
 
@@ -101,7 +103,7 @@ describe('data card techniques (review)', () => {
     a.boundaries.set(999999, [{ kind: 'qiang', sub: 'mushu', bandWidth: 12, tooth: 3 } as never]);
     const b = buildFromDrawing(d, a, { slitMinRun: 1 }, reg);
     const t = dataCardTechniques({ build: b, assignments: a, runs: 1, slitMinRun: 1 });
-    const q = t.woven.find((x) => x.startsWith('戗')) ?? '';
+    const q = t.woven.filter((x) => x.includes('戗')).join(' ');
     expect(b.counts.qiangCells).toBeGreaterThan(0);
     expect(q).toContain('长短戗');
     expect(q).not.toContain('虚实戗');

@@ -40,10 +40,10 @@ const ICON: Record<Tool, string> = {
   eyedropper: svg('<path d="M14.5 6.5l3 3"/><path d="M16 5a2.1 2.1 0 0 1 3 3l-1.5 1.5-3-3z"/><path d="M14.5 8 6 16.5 5 19l2.5-1L16 9.5"/>'),
 };
 
-export const TOOLS: { id: Tool; zh: string; en: string; key: string; hint: string; more?: boolean }[] = [
-  { id: 'brush', zh: '画笔', en: 'Brush', key: 'B', hint: '选一根色线，在经线上画；[ ] 调粗细 · Pick a thread and paint across the warps; [ ] for size' },
-  { id: 'fill', zh: '填充', en: 'Fill', key: 'G', hint: '点一下，用这根线织满高亮的一块 · Click to fill the highlighted area with this thread' },
-  { id: 'eyedropper', zh: '吸管', en: 'Picker', key: 'I', hint: '点一下，拿起那里的色线 · Click to pick up the thread there', more: true },
+export const TOOLS: { id: Tool; en: string; key: string; hint: string; more?: boolean }[] = [
+  { id: 'brush', en: 'Brush', key: 'B', hint: 'Pick a thread and paint across the warps; [ ] for size' },
+  { id: 'fill', en: 'Fill', key: 'G', hint: 'Click to fill the highlighted area with this thread' },
+  { id: 'eyedropper', en: 'Picker', key: 'I', hint: 'Click to pick up the thread there', more: true },
 ];
 
 const rgb = (p: Uint8Array, i: number) => `rgb(${p[i * 3]},${p[i * 3 + 1]},${p[i * 3 + 2]})`;
@@ -66,19 +66,19 @@ export class DrawPanel {
     this.el = document.createElement('section');
     this.el.className = 'panel draw';
     this.el.innerHTML = `
-      <div class="lbl">色线 threads</div>
+      <div class="lbl">Threads</div>
       <div class="swatches"></div>
       <div class="row tools main-tools"></div>
-      <div class="row size"><span class="lbl" title="笔刷直径，单位是经线间距（1 = 一格）· brush diameter in warp pitches (1 = one cell). [ ] or ⌥ + scroll">笔刷 size</span><input type="range" min="${BRUSH_MIN}" max="${BRUSH_MAX}" step="1"><output></output></div>
+      <div class="row size"><span class="lbl" title="Brush diameter in warp pitches (1 = one cell). [ ] or ⌥ + scroll">Size</span><input type="range" min="${BRUSH_MIN}" max="${BRUSH_MAX}" step="1"><output></output></div>
       <div class="row history">
-        <button data-a="undo" title="撤销 undo · ⌘Z" aria-label="撤销 undo">↶</button><button data-a="redo" title="重做 redo · ⇧⌘Z" aria-label="重做 redo">↷</button>
+        <button data-a="undo" title="Undo · ⌘Z" aria-label="Undo">↶</button><button data-a="redo" title="Redo · ⇧⌘Z" aria-label="Redo">↷</button>
       </div>
-      <details class="more"><summary>更多 more</summary>
+      <details class="more"><summary>More</summary>
         <div class="row tools more-tools"></div>
-        <div class="lbl">线架 thread rack (≤ ${MAX_PALETTE_SIZE})</div>
+        <div class="lbl">Thread rack (up to ${MAX_PALETTE_SIZE})</div>
         <div class="rack"></div>
         <div class="row actions">
-          <button data-a="demo">云纹示范 demo</button><button data-a="blank">空白 blank</button><button data-a="image">导入图片 image…</button>
+          <button data-a="demo">Sample cloud</button><button data-a="blank">Blank</button><button data-a="image">Image…</button>
         </div>
       </details>`;
     host.appendChild(this.el);
@@ -88,9 +88,9 @@ export class DrawPanel {
       const tools = t.more ? moreTools : mainTools;
       const b = document.createElement('button');
       b.className = 'tool';
-      b.innerHTML = `${ICON[t.id]}<span class="zh">${t.zh}</span><span class="en">${t.en}</span>`;
-      b.dataset.tip = `${t.zh} ${t.en} · ${t.key}`;
-      b.setAttribute('aria-label', `${t.zh} ${t.en} (${t.key})`);
+      b.innerHTML = `${ICON[t.id]}<span class="en">${t.en}</span>`;
+      b.dataset.tip = `${t.en} · ${t.key}`;
+      b.setAttribute('aria-label', `${t.en} (${t.key})`);
       b.onclick = () => this.setTool(t.id);
       tools.appendChild(b);
       this.toolBtns.set(t.id, b);
@@ -153,8 +153,8 @@ export class DrawPanel {
       const b = document.createElement('button');
       b.className = 'sw';
       b.style.background = rgb(p, i);
-      const name = DEFAULT_THREADS[i] && p.slice(i * 3, i * 3 + 3).join() === hexBytes(DEFAULT_THREADS[i].hex) ? `${DEFAULT_THREADS[i].zh} ${DEFAULT_THREADS[i].en}` : '';
-      b.title = `${i === 0 ? '底色 ground · ' : ''}${name || `色线 thread ${i + 1}`}`;
+      const name = DEFAULT_THREADS[i] && p.slice(i * 3, i * 3 + 3).join() === hexBytes(DEFAULT_THREADS[i].hex) ? DEFAULT_THREADS[i].en : '';
+      b.title = `${i === 0 ? 'Ground · ' : ''}${name || `Thread ${i + 1}`}`;
       b.onclick = () => {
         this.ui.color = i;
         if (this.ui.tool === 'eyedropper') this.ui.tool = 'brush';

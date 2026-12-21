@@ -1,5 +1,6 @@
 /**
  * Weave-stage captions for region scheduling (SPEC §5.3: "配一句标注说明为什么").
+ * Data layer: shown only with ?debug=1 (main.ts updateWeaveUi).
  * The weaving layer gives codes (ScheduleResult.why / how); the words live here.
  */
 import type { Regions } from '../contracts';
@@ -24,7 +25,7 @@ function threadName(pal: Uint8Array, c: number): string {
   if (t) {
     const h = t.hex.replace('#', '');
     const same = [0, 1, 2].every((k) => parseInt(h.slice(k * 2, k * 2 + 2), 16) === pal[c * 3 + k]);
-    if (same) return t.zh;
+    if (same) return t.en;
   }
   return `#${c}`;
 }
@@ -37,26 +38,26 @@ function reason(sch: ScheduleResult, k: number, reg: Regions, pal: Uint8Array): 
   const c = sch.stepColor[k];
   const prev = k > 0 ? sch.stepColor[k - 1] : c;
   const how = sch.how[k] === HOW_SAME_COLOUR
-    ? '<span class="en"> · 同色优先 same colour first</span>'
-    : sch.how[k] === HOW_FALLBACK ? '<span class="en"> · 容差放宽 tolerance relaxed</span>' : '';
+    ? '<span class="en"> · same colour first</span>'
+    : sch.how[k] === HOW_FALLBACK ? '<span class="en"> · tolerance relaxed</span>' : '';
   switch (sch.why[k]) {
     case WHY_START:
-      return `<span class="zh">从最低、最左的一段开织。</span><span class="en">Start at the lowest, leftmost segment.</span>`;
+      return `<span class="en">Start at the lowest, leftmost segment.</span>`;
     case WHY_RUN_END: {
       const same = sch.how[k] === HOW_SAME_COLOUR;
-      return `<span class="zh">${chip(pal, prev)} 这一块织完，剪线留头；换到${same ? '同色的' : '最低处的'} ${chip(pal, c)}。</span><span class="en">That block is done (cut, tails left); next, ${same ? 'the lowest ready block of the same colour' : 'the lowest ready block'}.</span>${same ? '' : how}`;
+      return `<span class="en">${chip(pal, prev)} is done (cut, tails left); next, ${chip(pal, c)}: ${same ? 'the lowest ready block of the same colour' : 'the lowest ready block'}.</span>${same ? '' : how}`;
     }
     case WHY_RISE:
-      return `<span class="zh">${chip(pal, prev)} 已比邻区高出上限，再高会把旁边的经线拉歪；先织 ${chip(pal, c)}。</span><span class="en">It stands as high above its neighbour as allowed; higher would pull the warps aside. Weave elsewhere first.</span>${how}`;
+      return `<span class="en">${chip(pal, prev)} stands as high above its neighbour as allowed; higher would pull the warps aside. Weave elsewhere first.</span>${how}`;
     case WHY_POCKET:
-      return `<span class="zh">再织高会留下一条又窄又深的沟，木梳伸不进去；先填 ${chip(pal, c)}。</span><span class="en">Going higher would leave a narrow, deep pocket the comb cannot reach. Fill it first.</span>${how}`;
+      return `<span class="en">Going higher would leave a narrow, deep pocket the comb cannot reach. Fill ${chip(pal, c)} first.</span>${how}`;
     case WHY_WAIT_BELOW: {
       const b = sch.blockedBy[k];
       const bc = b >= 0 ? reg.regions[b]?.color ?? c : c;
-      return `<span class="zh">${chip(pal, prev)} 的上一行跨到 ${chip(pal, bc)} 的经线上，要等它先织到这一行；先织 ${chip(pal, c)}。</span><span class="en">Its next row spans warps that are not woven up to it yet: wait for the block below.</span>${how}`;
+      return `<span class="en">${chip(pal, prev)} waits for ${chip(pal, bc)} below; ${chip(pal, c)} first.</span>${how}`;
     }
     case WHY_ROWS:
-      return `<span class="zh">逐行：第 ${sch.stepRow[k]} 行，从左到右。</span><span class="en">Row by row: row ${sch.stepRow[k]}, left to right.</span>`;
+      return `<span class="en">Row by row: row ${sch.stepRow[k]}, left to right.</span>`;
     default:
       return '';
   }
@@ -66,7 +67,7 @@ function reason(sch: ScheduleResult, k: number, reg: Regions, pal: Uint8Array): 
 export function renderStepCaption(sch: ScheduleResult, k: number, reg: Regions, pal: Uint8Array): string {
   let j = k;
   while (j > 0 && sch.why[j] === WHY_CONTINUE) j--;
-  const climbing = j < k ? `<br><span class="zh">${chip(pal, sch.stepColor[k])} 同一只梭子接着往上（第 ${sch.stepRow[k]} 行）。</span><span class="en">The same shuttle keeps climbing (row ${sch.stepRow[k]}).</span>` : '';
+  const climbing = j < k ? `<br><span class="en">The same shuttle keeps climbing (row ${sch.stepRow[k]}).</span>` : '';
   return reason(sch, j, reg, pal) + climbing;
 }
 

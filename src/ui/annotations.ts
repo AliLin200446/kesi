@@ -62,18 +62,23 @@ export class AnnotationLayer {
     return this.live.length > 0;
   }
 
-  announce(events: WeaveEvent[], slitMinRun: number, now: number): void {
+  announce(events: WeaveEvent[], now: number): void {
     for (const e of events) {
       // One label per kind: a new event of a kind already shown is skipped.
       if (this.live.some((l) => l.e.kind === e.kind)) continue;
-      const t = annotationText(e, slitMinRun);
+      const t = annotationText(e);
       if (!t) continue;
       while (this.live.length >= MAX_VISIBLE) this.remove(this.live[0]);
       const el = document.createElement('div');
       el.className = 'anno';
-      el.innerHTML = `<span class="zh"></span><span class="en"></span>`;
-      el.querySelector('.zh')!.textContent = t.zh;
-      el.querySelector('.en')!.textContent = t.en;
+      if (t.term) {
+        const z = document.createElement('span');
+        z.className = 'term';
+        z.lang = 'zh';
+        z.textContent = t.term;
+        el.append(z, ' ');
+      }
+      el.append(t.en);
       this.root.appendChild(el);
       const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
       this.svg.appendChild(line);
