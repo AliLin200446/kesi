@@ -637,8 +637,8 @@ void main() {
   if (uMode == 2) {
     // Draft: the drawing as thread colours with a faint woven hand (below).
     // No sheen, no tonemap.
-    // Page colour around the canvas (#e9e3d6), already sRGB.
-    if (!insideCloth(cellF)) { outColor = vec4(0.914, 0.890, 0.839, 1.0); return; }
+    // Wall colour around the canvas (#ebe8e1, the CSS --wall), already sRGB.
+    if (!insideCloth(cellF)) { outColor = vec4(0.922, 0.910, 0.882, 1.0); return; }
     ivec2 c = ivec2(cellF);
     uvec4 st = texelFetch(uState, c, 0);
     vec3 thread = texelFetch(uPalette, ivec2(int(st.r), 0), 0).rgb;

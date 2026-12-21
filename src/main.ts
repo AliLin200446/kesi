@@ -20,6 +20,7 @@ import { buildLoomTimeline, fellRows, loomFrameAt, type LoomFrame, type LoomTime
 import { composeLoomScene } from './loom/scene';
 import { loomVideoShot } from './export/video-script';
 import { BRUSH_DEFAULT, DrawPanel, TOOLS, type DrawUI } from './ui/draw-panel';
+import { Recede } from './ui/recede';
 import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
 import { CARDS, TechniqueGrid, type CardDef } from './ui/technique-grid';
 import { markSelection, pickAt, sameSelection, type Selection } from './interact/pick';
@@ -130,6 +131,10 @@ let flipYaw: number | null = null; // target yaw while turning over
 const loomRenderer = new LoomRenderer(renderer.gl);
 /** view: the chosen view; m: blend shown now (0 on the loom .. 1 off); follow: 跟随梭子. */
 const loomUi = { view: 'loom' as 'loom' | 'off', m: 0, follow: false };
+/** Idle (待机) first screen: see enterIdle. Declared early: the camera fit reads it. */
+let idle = false;
+/** A file picker is open (counts as someone being there). */
+let fileDialogOpen = false;
 let loomD: LoomDims | null = null;
 let loomTl: LoomTimeline | null = null;
 let loomTlFor: ScheduleResult | null = null;
@@ -230,9 +235,11 @@ function loomOrbit(vw = canvas.width, vh = canvas.height, insets = true): Orbit 
   const dist = 2.9 * Math.max(d.W, 0.8 * d.H) * Math.max(1, (vh / vw) * 1.4);
   const dpr = window.devicePixelRatio || 1;
   const narrow = canvas.clientWidth < 760;
-  const inL = insets && !narrow ? 290 * dpr : 0, inR = insets && !narrow ? 230 * dpr : 0;
+  // Idle: the loom stands to the right of the title.
+  const idleView = idle && insets && !narrow;
+  const inL = idleView ? 0.4 * vw : insets && !narrow ? 290 * dpr : 0, inR = idleView ? 0.02 * vw : insets && !narrow ? 230 * dpr : 0;
   const ppu = vh / (2 * dist * Math.tan(fov / 2));
-  return { yaw: 0, pitch: 0.5, dist, tx: t[0] - (inL - inR) / 2 / ppu, ty: t[1], tz: t[2], fov };
+  return { yaw: idleView ? -0.12 : 0, pitch: 0.5, dist: idleView ? dist * 1.05 : dist, tx: t[0] - (inL - inR) / 2 / ppu, ty: t[1], tz: t[2], fov };
 }
 /** Start the move to the loom or off it (1.6 s). */
 function setLoomView(v: 'loom' | 'off'): void {
@@ -246,6 +253,7 @@ function setLoomView(v: 'loom' | 'off'): void {
   loomMove = { from: { ...orbit }, to, m0: loomUi.m, m1: v === 'loom' ? 0 : 1, t: 0 };
   flipYaw = null;
   syncWeave();
+  syncSteps(); // 'On the loom' / 'Off the loom'
 }
 const offFit = (): Orbit => {
   const d = window.devicePixelRatio || 1;
@@ -339,7 +347,9 @@ const fit = () => {
   const narrow = canvas.clientWidth < 760;
   const l = narrow
     ? { left: 12, right: 12, top: stage === 'draw' ? 104 : 64, bottom: canvas.clientHeight * 0.46 + 12 }
-    : { left: stage === 'weave' ? 250 : 330, right: 250, top: stage === 'draw' ? 96 : 70, bottom: 40 }; // ① leaves room for the hint line
+    // Hung like a picture: centred, a little above the middle, room all round
+    // (the panels recede, so the cloth need not dodge them).
+    : stage === 'weave' ? { left: 250, right: 250, top: 70, bottom: 40 } : { left: 300, right: 300, top: 116, bottom: 170 };
   return fitCamera(extent(), canvas.width, canvas.height, {
     left: l.left * d, right: l.right * d, top: l.top * d, bottom: l.bottom * d,
   });
@@ -625,7 +635,10 @@ const drawPanel = new DrawPanel(left, draw, {
   },
   onDemo: () => replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud'),
   onBlank: () => replaceDrawing(createDrawing(expert.warps, expert.rows), '空白 blank'),
-  onImage: () => pickImage(useImage, toast),
+  onImage: () => {
+    fileDialogOpen = true; // a visitor choosing a file is still here
+    pickImage(useImage, toast, () => (fileDialogOpen = false));
+  },
   onUndo: undo,
   onRedo: redo,
 });
@@ -1116,7 +1129,90 @@ function setLoomViewCamera(): void {
 }
 viewBtns.forEach((b) => (b.onclick = () => setLoomView(b.dataset.v as 'loom' | 'off')));
 const stageBtns = [...document.querySelectorAll<HTMLButtonElement>('#stages button')];
-stageBtns.forEach((b) => (b.onclick = () => setStage(b.dataset.stage as Stage)));
+stageBtns.forEach((b) => (b.onclick = () => goStage(b.dataset.stage as Stage)));
+const STAGE_ORDER: Stage[] = ['draw', 'tech', 'weave'];
+/** Scene changes fade out, swap, fade in; FADE_MS matches the CSS --fade. */
+const FADE_MS = 500;
+let stageFade = 0;
+function goStage(s: Stage, atSwap?: () => void): void {
+  if (s === stage || stageFade) return;
+  document.body.classList.add('fading');
+  stageFade = window.setTimeout(() => {
+    atSwap?.();
+    setStage(s);
+    document.body.classList.remove('fading');
+    stageFade = 0;
+  }, FADE_MS);
+}
+
+// ---- Step bar, the title beside the cloth, receding panels ----
+const stepnav = document.getElementById('stepnav')!;
+const stepSkip = stepnav.querySelector<HTMLButtonElement>('.skip')!;
+const stepNext = stepnav.querySelector<HTMLButtonElement>('.next')!;
+const vtitle = document.getElementById('vtitle')!;
+const STEP_TEXT: Record<Stage, { zh: string; en: string; next?: [string, string]; skip?: [string, string] }> = {
+  draw: { zh: '画稿', en: 'The pattern, drawn in threads', next: ['下一步 · 选织法', 'next: how it is woven'], skip: ['用示范图样跳过', 'skip with the sample'] },
+  tech: { zh: '织法', en: 'How each part is woven', next: ['下一步 · 上机织', 'next: weave it'], skip: ['全部用默认、跳过', 'use the defaults'] },
+  weave: { zh: '织造', en: 'On the loom' },
+};
+function syncSteps(): void {
+  const i = STAGE_ORDER.indexOf(stage);
+  stageBtns.forEach((b) => {
+    const j = STAGE_ORDER.indexOf(b.dataset.stage as Stage);
+    b.classList.toggle('done', j < i);
+    if (j === i) b.setAttribute('aria-current', 'step');
+    else b.removeAttribute('aria-current');
+  });
+  const t = STEP_TEXT[stage];
+  vtitle.querySelector('.zh')!.textContent = t.zh;
+  vtitle.querySelector('.en')!.textContent = stage === 'weave' && loomUi.view === 'off' ? 'Off the loom' : t.en;
+  stepnav.hidden = !t.next;
+  if (t.next && t.skip) {
+    stepNext.innerHTML = `${t.next[0]} <span class="en">${t.next[1]}</span>`;
+    stepSkip.innerHTML = `${t.skip[0]} <span class="en">${t.skip[1]}</span>`;
+  }
+  placeTitle();
+}
+stepNext.onclick = () => goStage(STAGE_ORDER[STAGE_ORDER.indexOf(stage) + 1]);
+stepSkip.onclick = () => {
+  if (stage === 'draw') {
+    replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud');
+    goStage('tech');
+  } else if (stage === 'tech') {
+    pushUndo(); // skipping is undoable
+    assignments = emptyAssignments(assignments.defaultEdge);
+    selection = null;
+    rebuild(false);
+    goStage('weave');
+  }
+};
+/** The vertical title stands beside the cloth's right edge (① ②), or at the
+ * right edge on the loom, below the expert panel's title bar. */
+function placeTitle(): void {
+  const dpr = window.devicePixelRatio || 1;
+  let x: number, y: number;
+  if (stage === 'weave') {
+    x = window.innerWidth - 190;
+    y = Math.round(window.innerHeight * 0.3);
+  } else {
+    const e = extent();
+    x = ((e.width - cam.cx) * cam.scale + canvas.width / 2) / dpr + 26;
+    y = (canvas.height / 2 - (e.height - cam.cy) * cam.scale) / dpr;
+  }
+  vtitle.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+const recede = new Recede({ near: 90, delay: 1800, onChange: () => syncInert() });
+recede.add(() => document.getElementById('left'));
+recede.add(() => document.querySelector<HTMLElement>('.lil-gui.root'));
+recede.add(() => document.getElementById('stats'));
+/** What cannot be seen cannot be focused: the idle screen when not idle, the
+ * interface while idle, and panels that have receded. */
+function syncInert(): void {
+  const ui = ['left', 'stages', 'stepnav', 'stats', 'source'].map((id) => document.getElementById(id));
+  ui.push(document.querySelector<HTMLElement>('.lil-gui.root'));
+  for (const el of ui) if (el) el.inert = idle || el.classList.contains('receded');
+  document.getElementById('idle')!.inert = !idle;
+}
 function setStage(s: Stage): void {
   stage = s;
   document.body.dataset.stage = s;
@@ -1147,6 +1243,8 @@ function setStage(s: Stage): void {
   syncWeave();
   updateCursor();
   Object.assign(cam, fit());
+  syncSteps();
+  recede.reveal(); // show the panels on arrival, then let them recede
   dirty = true;
 }
 /** The one line of guidance at the top centre; fades in when it changes. */
@@ -1376,9 +1474,13 @@ window.addEventListener('keydown', (e) => {
     uploadHilite();
     updateGrid();
   }
-  if (e.key === '1') setStage('draw');
-  if (e.key === '2') setStage('tech');
-  if (e.key === '3') setStage('weave');
+  if (idle) {
+    if (e.key === 'Enter' && !(e.target as HTMLElement).closest('button')) exitIdle(); // a focused 开始 clicks itself
+    return;
+  }
+  if (e.key === '1') goStage('draw');
+  if (e.key === '2') goStage('tech');
+  if (e.key === '3') goStage('weave');
   if (stage === 'draw') {
     const k = e.key.toLowerCase();
     if (k === 'b') drawPanel.setTool('brush');
@@ -1492,16 +1594,146 @@ function resize(): void {
     if (stage === 'weave') Object.assign(orbit, fitOrbitNow());
     dirty = true;
   }
+  placeTitle();
 }
 window.addEventListener('resize', resize);
 resize();
 setSourceName('云纹示范 demo cloud');
 rebuild(true);
+// ---- Idle (待机): the first screen, and where the piece returns when nobody
+// is at it (exhibition). The loom weaves the sample cloud on its own, in a
+// loop; 开始 / Enter begins at ①. Away = 90 s with no input (pointer, wheel,
+// keys); for the last 10 s the scene dims and asks 还在吗？, and any input
+// cancels. Weaving in progress, an export, or an open file dialog count as
+// someone being there. ?idle=0 opens straight at ①.
+const IDLE_AFTER_MS = 90_000;
+const IDLE_WARN_MS = 10_000; // the 还在吗？ warning before idle
+const IDLE_WEAVE_SECONDS = 36; // one pass of the sample cloud
+const IDLE_HOLD_MS = 5_000; // the finished cloth rests before it starts again
+// Defaults to hand the next visitor (taken before anyone has touched anything).
+const EXPERT_DEFAULTS = { ...expert };
+const SILK_DEFAULTS = { ...silk };
+const VIEW_DEFAULTS = { ...view };
+const ANIM_DEFAULTS = { ...anim };
+const TAIL_DEFAULTS = { ...tailOpts };
+let idleHold = 0;
+let idleFade = 0;
+let warned = false;
+let lastInput = performance.now();
+const touch = () => (lastInput = performance.now());
+for (const t of ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const) window.addEventListener(t, touch, { passive: true, capture: true });
+document.querySelector<HTMLButtonElement>('#idle .begin')!.onclick = () => exitIdle();
+/** Everything the last visitor changed goes back to its default. */
+function resetVisitor(): void {
+  stroke = null; // a stroke in progress is dropped (the drawing is replaced below)
+  down = null;
+  selection = null;
+  hover = null;
+  Object.assign(expert, EXPERT_DEFAULTS);
+  Object.assign(silk, SILK_DEFAULTS); // light direction, backlight, thread look
+  Object.assign(view, VIEW_DEFAULTS); // slits off
+  Object.assign(anim, ANIM_DEFAULTS); // auto-rotate off
+  Object.assign(tailOpts, TAIL_DEFAULTS);
+  toggles.backlit = false;
+  toggles.flipped = false;
+  weaving.mode = 'regions';
+  draw.brush = BRUSH_DEFAULT;
+  draw.color = 1;
+  drawPanel.setTool('brush');
+  cancelLoomMove();
+  loomUi.view = 'loom';
+  loomUi.m = 0;
+  loomUi.follow = false;
+  replaceDrawing(demoCloud(expert.warps, expert.rows), '云纹示范 demo cloud'); // default techniques too
+  undoStack.length = 0;
+  redoStack.length = 0;
+  drawPanel.setHistory(false, false);
+  drawPanel.sync();
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  document.querySelectorAll('details[open]').forEach((d) => d.removeAttribute('open'));
+  gui.close();
+  gui.controllersRecursive().forEach((c) => c.updateDisplay());
+}
+/** Go to idle; `fade` dims out first (500 ms), as for every change of scene. */
+function enterIdle(fade = false): void {
+  if (idle || idleFade) return;
+  const go = () => {
+    idleFade = 0;
+    setWarn(false);
+    resetVisitor();
+    idle = true;
+    document.body.classList.add('idle');
+    setStage('weave'); // fits the camera for idle (loomOrbit reads `idle`)
+    ensureSchedule();
+    weaving.stepsPerSec = schedule ? Math.max(1, schedule.stepCount / IDLE_WEAVE_SECONDS) : 10;
+    weaving.k = 0;
+    weaving.playing = true;
+    idleHold = 0;
+    applyProgress(true);
+    updateWeaveUi(true);
+    syncInert();
+    document.body.classList.remove('fading');
+  };
+  if (!fade) return go();
+  document.body.classList.add('fading');
+  idleFade = window.setTimeout(go, FADE_MS);
+}
+function exitIdle(): void {
+  if (!idle) return;
+  idle = false;
+  // Fade the loom out with the title, so ③'s panels never show on the way to ①.
+  document.body.classList.add('fading');
+  document.body.classList.remove('idle');
+  weaving.playing = false;
+  touch();
+  goStage('draw', () => {
+    weaving.k = null; // null = the finished cloth: the idle loop's half-woven state is not carried into ③
+    weaving.stepsPerSec = speedOf(+speedEl.value);
+    applyProgress(true);
+  });
+  syncInert();
+}
+/** The 还在吗？ warning: the scene dims; any input brings it back. */
+function setWarn(on: boolean): void {
+  if (on === warned) return;
+  warned = on;
+  document.body.classList.toggle('still-here', on);
+}
+/** Per frame: keep the idle loop going, or fall back to idle when nobody is there. */
+function idleTick(now: number): void {
+  if (idle) {
+    if (stage !== 'weave' || weaving.playing) return;
+    if (!idleHold) idleHold = now + IDLE_HOLD_MS;
+    else if (now > idleHold) {
+      idleHold = 0;
+      Object.assign(orbit, fitOrbitNow()); // the camera back where the loop began
+      weaving.k = 0;
+      weaving.playing = true;
+      applyProgress(true);
+      dirty = true;
+    }
+    return;
+  }
+  const present = exporting || fileDialogOpen || (stage === 'weave' && weaving.playing);
+  if (present) lastInput = now;
+  if (stageFade || idleFade) return;
+  const away = now - lastInput;
+  if (away > IDLE_AFTER_MS) enterIdle(true);
+  else setWarn(away > IDLE_AFTER_MS - IDLE_WARN_MS);
+}
+if (import.meta.env.DEV) {
+  // Debug: age(ms) pretends nobody has touched anything for that long.
+  (window as unknown as { kesiIdle: unknown }).kesiIdle = { enterIdle, exitIdle, age: (ms: number) => (lastInput = performance.now() - ms), isIdle: () => idle };
+}
+
 setStage('draw');
+syncInert();
+if (new URLSearchParams(location.search).get('idle') !== '0') enterIdle();
 
 let last = performance.now();
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
+  idleTick(now);
   last = now;
   const ease = (cur: number, target: number, rate: number) => {
     const d = target - cur;
@@ -1582,7 +1814,10 @@ function frame(now: number): void {
       const lf = loomUi.m < 1 ? loomFrameNow() : null;
       renderer.render(cam, view, silk, { orbit, surface: surface(), stepK: currentStepK(), showTails: tailOpts.show, loom: loomViewFor(orbit, silk, lf) });
     }
-    else renderer.render(cam, view, { ...silk, mode: 'draft' }, undefined, [0.914, 0.89, 0.839]);
+    else {
+      renderer.render(cam, view, { ...silk, mode: 'draft' }, undefined, [0.922, 0.91, 0.882]); // --wall
+      placeTitle(); // the camera may have moved
+    }
     dirty = stage === 'weave' && weaving.playing && loomUi.m < 1; // shuttles move every frame
   }
   requestAnimationFrame(frame);

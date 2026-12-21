@@ -2,8 +2,15 @@
   --ink: #d9d3c7;
   --dim: #7d776d;
   --faint: #45413b;
-  --serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', serif;
+  /* Latin in Cormorant Garamond, Chinese falls through to Noto Serif SC (宋体 / 明体 bones). */
+  --serif: 'Cormorant Garamond', 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', serif;
+  --serif-en: 'Cormorant Garamond', 'Iowan Old Style', Georgia, serif;
   --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  /* Interface colours, taken from the thread dyes, greyed: moon white wall,
+     ink, slate indigo, madder for the one accent. Aesthetic choices. */
+  --wall: #ebe8e1;
+  --madder: #8f4a3d;
+  --fade: 500ms;
 }
 
 * { box-sizing: border-box; }
@@ -120,9 +127,9 @@ html, body {
 #drop .en { font-family: var(--mono); font-size: 11px; color: var(--dim); }
 
 /* ---- v2 shell ---- */
-body { background: #e9e3d6; }
-body[data-stage='weave'] { background: #030303; }
-body:not([data-stage='weave']) { --ink: #2b2723; --dim: #6f675c; --faint: #a59c8e; }
+body { background: var(--wall); }
+body[data-stage='weave'] { background: #0b0c0f; }
+body:not([data-stage='weave']) { --ink: #2b2c31; --dim: #6c7080; --faint: #a6a8ae; }
 
 #stages {
   position: fixed;
@@ -318,3 +325,97 @@ body[data-stage='weave'] .panel .size input { accent-color: #d9d3c7; }
 .export-cover { position: fixed; inset: 0; z-index: 2000; background: rgba(12, 12, 14, 0.92); color: #f0eade;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font: 14px ui-monospace, Menlo, monospace; }
 .export-cover progress { width: 320px; }
+
+
+/* ===================== UX step 2: visual language ===================== */
+/* The English serif is for titles and copy only, upright, never below 12 px.
+   Panel labels, parameters and numbers stay in the thin mono. */
+#vtitle .en, #idle .en, #stepnav .en, #stages button .en, #stillhere .en {
+  font-family: var(--serif-en); font-style: normal; letter-spacing: 0.01em;
+}
+#stages button .en { font-size: 12px; }
+#stats, #hover, #source, .panel output, .panel .progress-out { font-weight: 300; }
+
+/* Calm: everything fades (400–600 ms), nothing pops. */
+#toast { transition: opacity var(--fade); }
+#drop { transition: opacity 400ms; }
+.panel .tools button::after { transition: opacity 400ms 250ms; }
+/* Every scene change: all of it fades out together, then back in. */
+#fabric, #left, #vtitle, #stats, #source, #hover, #stepnav, #stages, #tool-hint, .annotations, #brush-cursor { transition: opacity var(--fade) ease; }
+body.fading #fabric, body.fading #left, body.fading #vtitle, body.fading #stats, body.fading #source, body.fading #hover,
+body.fading #stepnav, body.fading #stages, body.fading #tool-hint, body.fading .annotations, body.fading #brush-cursor, body.fading .lil-gui.root { opacity: 0 !important; }
+.panel:not([hidden]) { animation: fade-in var(--fade) ease both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Panels live at the edges and recede when not in use (pointer away);
+   they come back as the pointer nears. Touch screens keep them shown. */
+#left { left: 14px; top: 76px; background: rgba(235, 232, 225, 0.9); box-shadow: 0 1px 0 rgba(0,0,0,0.04); }
+body[data-stage='weave'] #left { background: rgba(11, 12, 15, 0.78); }
+.receded { opacity: 0 !important; pointer-events: none; }
+.lil-gui.root { transition: opacity var(--fade) ease; }
+
+/* The steps: where you are, what comes next. */
+#stages { top: 16px; background: none !important; gap: 0; align-items: center; }
+#stages button { padding: 6px 12px; color: var(--faint); letter-spacing: 0.12em; }
+#stages button b { font-weight: 300; }
+#stages button.done { color: var(--dim); }
+#stages button.on { color: var(--ink); background: none !important; box-shadow: inset 0 -1px 0 var(--madder); border-radius: 0; }
+#stages .link { width: 28px; height: 1px; background: var(--faint); opacity: 0.6; }
+body[data-stage='weave'] #stages button { color: #5d5f66; }
+body[data-stage='weave'] #stages button.done { color: #8b8d94; }
+body[data-stage='weave'] #stages button.on { color: #dcd8cf; }
+body[data-stage='weave'] #stages .link { background: #4a4c52; }
+
+#stepnav { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; gap: 18px; align-items: baseline; z-index: 4; }
+#stepnav[hidden] { display: none; }
+#stepnav button { font: 14px var(--serif); letter-spacing: 0.08em; background: none; border: 0; cursor: pointer; color: var(--dim); padding: 6px 4px; }
+#stepnav .next { color: var(--ink); border-bottom: 1px solid var(--madder); }
+#stepnav button .en { font-size: 12px; margin-left: 6px; opacity: 0.8; }
+#stepnav button:hover { color: var(--ink); }
+body[data-stage='weave'] #stepnav button { color: #8b8d94; }
+body[data-stage='weave'] #stepnav .next { color: #dcd8cf; }
+
+/* The title beside the cloth: Chinese set vertically, English small and across. */
+#vtitle { position: fixed; left: 0; top: 0; display: flex; gap: 10px; align-items: flex-start; pointer-events: none; z-index: 2; }
+#vtitle .zh { writing-mode: vertical-rl; font: 300 22px var(--serif); letter-spacing: 0.5em; color: var(--ink); }
+#vtitle .en { font-size: 13px; color: var(--dim); max-width: 120px; line-height: 1.3; margin-top: 2px; }
+body[data-stage='weave'] #vtitle .zh { color: #dcd8cf; }
+body[data-stage='weave'] #vtitle .en { color: #8b8d94; }
+
+/* ---- First screen = idle: the loom weaves the demo cloud on its own. ---- */
+#idle { position: fixed; inset: 0; z-index: 30; pointer-events: none; opacity: 0; transition: opacity 600ms ease; display: flex; align-items: flex-start; gap: 22px; padding: 12vh 0 0 9vw; }
+body.idle #idle { opacity: 1; }
+body.idle #idle .begin { pointer-events: auto; }
+#idle .vt h1 { writing-mode: vertical-rl; margin: 0; font: 300 46px var(--serif); letter-spacing: 0.32em; color: #e6e1d6; text-shadow: 0 0 24px rgba(0,0,0,0.5); }
+#idle .vt .colon { letter-spacing: 0; }
+#idle .side { max-width: 300px; padding-top: 6px; color: #b9b6ae; text-shadow: 0 0 12px rgba(0,0,0,0.6); }
+#idle .title-en { font-size: 19px; margin: 0 0 26px; color: #cfcac0; }
+#idle .line { margin: 0 0 6px; line-height: 1.6; }
+#idle .zh.line { font: 300 15px var(--serif); letter-spacing: 0.08em; color: #d8d3c9; }
+#idle .en.line { font-size: 15px; }
+#idle .begin { margin-top: 28px; font: 16px var(--serif); letter-spacing: 0.3em; color: #eee9de; background: rgba(255,255,255,0.04); border: 1px solid rgba(238,233,222,0.45); padding: 9px 26px; cursor: pointer; transition: background 400ms, border-color 400ms; }
+#idle .begin:hover { background: rgba(255,255,255,0.1); border-color: rgba(238,233,222,0.8); }
+#idle .begin .en { letter-spacing: 0.04em; font-size: 15px; margin-left: 4px; }
+body.idle #left, body.idle #stages, body.idle #stepnav, body.idle #stats, body.idle #source, body.idle #hover, body.idle #vtitle, body.idle .lil-gui.root, body.idle .annotations { opacity: 0 !important; pointer-events: none !important; }
+/* The expert panel takes the wall colours on the light stages. */
+body:not([data-stage='weave']) .lil-gui {
+  --background-color: rgba(235, 232, 225, 0.94); --widget-color: #dcd8cf; --hover-color: #d2cec4; --focus-color: #c9c4ba;
+  --number-color: #30455f; --string-color: #30455f; --text-color: #2b2c31; --title-background-color: rgba(220, 216, 207, 0.9);
+}
+@media (prefers-reduced-motion: reduce) { :root { --fade: 0ms; } #idle { transition: none; } }
+/* 还在吗？ — the last 10 s before idle: the scene dims, a question appears. */
+#stillhere { position: fixed; inset: 0; z-index: 25; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; pointer-events: none; opacity: 0; transition: opacity var(--fade) ease; }
+#stillhere .zh { font: 300 30px var(--serif); letter-spacing: 0.3em; color: var(--ink); }
+#stillhere .en { font-size: 17px; color: var(--dim); }
+#stillhere .sub { font: 300 13px var(--serif); color: var(--dim); letter-spacing: 0.08em; margin-top: 10px; }
+body.still-here #stillhere { opacity: 1; }
+body.still-here #fabric, body.still-here #hover, body.still-here #source, body.still-here #left, body.still-here #vtitle, body.still-here #stats, body.still-here #stepnav, body.still-here #stages, body.still-here .lil-gui.root, body.still-here .annotations, body.still-here #tool-hint { opacity: 0.18; transition-duration: 2s; }
+body[data-stage='weave'] #stillhere .zh { color: #dcd8cf; }
+body[data-stage='weave'] #stillhere .en, body[data-stage='weave'] #stillhere .sub { color: #8b8d94; }
+@media (max-width: 759px) {
+  /* The title sits over the loom here: a soft dark ground behind it keeps it legible. */
+  #idle { padding: 8vh 0 0 6vw; gap: 14px; background: linear-gradient(180deg, rgba(8,8,10,0.72) 0%, rgba(8,8,10,0.45) 45%, rgba(8,8,10,0) 70%); }
+  #idle .vt h1 { font-size: 32px; }
+  #vtitle { display: none; }
+  #stepnav { bottom: calc(46vh + 8px); }
+}

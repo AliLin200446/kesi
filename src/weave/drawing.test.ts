@@ -65,10 +65,10 @@ describe('palettes and demo', () => {
     expect(defaultPalette().length).toBe(36);
     expect(threadRack().length).toBe(96);
   });
-  it('the demo cloud uses ground, white, red, blue', () => {
+  it('the demo cloud uses ground, white, madder, ochre and umber', () => {
     const d = demoCloud();
     const used = new Set(d.cells);
-    for (const c of [0, 1, 3, 7]) expect(used.has(c)).toBe(true);
+    for (const c of [0, 1, 3, 10, 11]) expect(used.has(c)).toBe(true);
   });
 });
 

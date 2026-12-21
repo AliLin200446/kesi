@@ -16,18 +16,23 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
  * choice for the demo, not a historical palette. Slot 0 is the ground.
  */
 export const DEFAULT_THREADS: { hex: string; zh: string; en: string }[] = [
-  { hex: '#c8714f', zh: '橘红', en: 'persimmon (ground)' },
-  { hex: '#f3eee2', zh: '月白', en: 'moon white' },
-  { hex: '#e8b4ab', zh: '浅红', en: 'pale red' },
-  { hex: '#c4495a', zh: '红', en: 'red' },
-  { hex: '#86202f', zh: '深红', en: 'deep red' },
-  { hex: '#1d1a1c', zh: '墨', en: 'ink' },
-  { hex: '#2c4b78', zh: '靛蓝', en: 'indigo' },
-  { hex: '#86a4c4', zh: '浅蓝', en: 'pale blue' },
-  { hex: '#3d6a4a', zh: '绿', en: 'green' },
-  { hex: '#a3bf7c', zh: '浅绿', en: 'pale green' },
-  { hex: '#d8a23f', zh: '金', en: 'gold' },
-  { hex: '#6a482e', zh: '褐', en: 'brown' },
+  // Low-saturation, greyed dye colours (indigo, madder, ochre, moon white,
+  // dark green): an aesthetic choice for this piece, not a claimed
+  // historical palette. The ground (#0) is a quiet slate, so the pattern,
+  // not the field, holds the eye. Every pair is at least 15 ΔE2000 apart,
+  // and the ground at least 18.9 from every thread (checked by script).
+  { hex: '#606a74', zh: '青灰', en: 'slate (ground)' },
+  { hex: '#ebe5d6', zh: '月白', en: 'moon white' },
+  { hex: '#d3aa9e', zh: '浅茜', en: 'pale madder' },
+  { hex: '#a5503f', zh: '茜红', en: 'madder' },
+  { hex: '#6b2f2b', zh: '深茜', en: 'deep madder' },
+  { hex: '#28272b', zh: '墨', en: 'ink' },
+  { hex: '#2a3d63', zh: '靛蓝', en: 'indigo' },
+  { hex: '#8d9cb0', zh: '浅靛', en: 'pale indigo' },
+  { hex: '#36503f', zh: '黛绿', en: 'dark green' },
+  { hex: '#9daa8e', zh: '浅绿', en: 'sage' },
+  { hex: '#bf9a58', zh: '赭黄', en: 'ochre' },
+  { hex: '#795a3d', zh: '赭石', en: 'umber' },
 ];
 if (DEFAULT_THREADS.length !== DRAW_PALETTE_SIZE) throw new Error('DEFAULT_THREADS must match DRAW_PALETTE_SIZE');
 
@@ -153,7 +158,7 @@ export function drawingFromImage(img: RGBAImage, warps: number, rows: number, n 
 export function demoCloud(warps = 240, rows = 150, rowRatio = ROW_RATIO_DEFAULT): Drawing {
   const d = createDrawing(warps, rows, defaultPalette(), rowRatio);
   const H = rows / rowRatio; // physical height in warp pitches
-  const WHITE = 1, RED = 3, BLUE = 7, INDIGO = 6;
+  const WHITE = 1, MADDER = 3, OCHRE = 10, UMBER = 11; // small cloud: ochre with an umber band
   // Physical coordinates: x in warps, y in warp pitches (row * cellAspect).
   const lobes = [
     [0.56, 0.5, 0.13], [0.69, 0.56, 0.11], [0.45, 0.58, 0.1], [0.62, 0.68, 0.1],
@@ -186,11 +191,11 @@ export function demoCloud(warps = 240, rows = 150, rowRatio = ROW_RATIO_DEFAULT)
       const x = w + 0.5;
       const y = (r + 0.5) / rowRatio;
       const i = r * warps + w;
-      if (inCloud(x, y)) d.cells[i] = inCurl(x, y) ? RED : WHITE;
+      if (inCloud(x, y)) d.cells[i] = inCurl(x, y) ? MADDER : WHITE;
       else {
         let s = false;
         for (const [cx, cy, rad] of small) if ((x - cx) ** 2 + (y - cy) ** 2 < rad * rad) s = true;
-        if (s) d.cells[i] = Math.abs(y - 0.21 * H) < 0.012 * warps ? INDIGO : BLUE;
+        if (s) d.cells[i] = Math.abs(y - 0.21 * H) < 0.012 * warps ? UMBER : OCHRE;
       }
     }
   return d;

@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@300;500&family=IBM+Plex+Mono:wght@300;400&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@300;500&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@300;400&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/src/ui/style.css" />
@@ -17,11 +17,26 @@
     <header id="title">
       <span class="zh">缂丝</span><span class="en">KESI — continuous warp, discontinuous weft</span>
     </header>
-    <nav id="stages">
-      <button data-stage="draw"><b>①</b> 画 <span class="en">draw</span></button>
-      <button data-stage="tech"><b>②</b> 技 <span class="en">technique</span></button>
-      <button data-stage="weave"><b>③</b> 织 <span class="en">weave</span></button>
+    <nav id="stages" aria-label="步骤 steps">
+      <button data-stage="draw"><b>一</b> 画 <span class="en">draw</span></button><i class="link"></i>
+      <button data-stage="tech"><b>二</b> 织法 <span class="en">technique</span></button><i class="link"></i>
+      <button data-stage="weave"><b>三</b> 织 <span class="en">weave</span></button>
     </nav>
+    <div id="vtitle" aria-hidden="true"><div class="zh"></div><div class="en"></div></div>
+    <nav id="stepnav" aria-label="下一步 next step">
+      <button class="skip"></button>
+      <button class="next"></button>
+    </nav>
+    <div id="stillhere" role="status" aria-live="polite"><div class="zh">还在吗？</div><div class="en">Still there?</div><div class="sub">动一下鼠标或按任意键继续 · move or press any key to stay</div></div>
+    <section id="idle" aria-label="缂丝 kesi">
+      <div class="vt"><h1 class="zh">缂丝<span class="colon">：</span>通经断纬</h1></div>
+      <div class="side">
+        <p class="en title-en">Kesi — continuous warp, discontinuous weft</p>
+        <p class="zh line">画一幅图样，选择织法，看它在织机上一梭一梭织成。</p>
+        <p class="en line">Draw a pattern, choose how each part is woven, and watch it woven on the loom, pass by pass.</p>
+        <button class="begin"><span class="zh">开始</span> <span class="en">Begin</span></button>
+      </div>
+    </section>
     <aside id="left"></aside>
     <aside id="stats"></aside>
     <div id="tool-hint"></div>

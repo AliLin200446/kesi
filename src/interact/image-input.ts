@@ -87,13 +87,24 @@ export async function loadFile(
 export function pickImage(
   onImage: (img: RGBAImage, name: string) => void,
   onError: (msg: string) => void,
+  onClose?: () => void, // the picker closed (file chosen or cancelled)
 ): void {
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = 'image/*';
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    onClose?.();
+  };
   input.addEventListener('change', () => {
+    close();
     const f = input.files?.[0];
     if (f) void loadFile(f, onImage, onError);
   });
+  input.addEventListener('cancel', close);
+  // Browsers without the cancel event: the window gets focus back when the picker closes.
+  window.addEventListener('focus', () => setTimeout(close, 400), { once: true });
   input.click();
 }
