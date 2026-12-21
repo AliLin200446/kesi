@@ -358,6 +358,9 @@ async function play(h: TourHooks, cur: Cursor, at: (s: number) => Promise<void>)
   await at(26.0);
   await cur.toEl(await find('#viewbar [data-t="flipped"]'), 320);
   await cur.click(); // turned over: the thread tails on the back
+  await sleep(250);
+  await cur.toEl(await find('#viewbar .status'), 300);
+  await cur.click(); // the view menu closes again, so the last frame is clean
 
   // ---- 27–30 s: finished ----
   await at(27.4);

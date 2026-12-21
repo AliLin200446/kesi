@@ -323,6 +323,7 @@ body.fading #guide { opacity: 0 !important; }
     left: 0;
     width: 100% !important;
     max-height: 46vh;
+    max-height: 46dvh; /* the visible height, as the camera fit measures it (mobile toolbars) */
     padding: 10px 14px;
     background: rgba(233, 227, 214, 0.96);
   }
@@ -460,7 +461,7 @@ body[data-stage='weave'] #stillhere .en, body[data-stage='weave'] #stillhere .su
   #idle { padding: 8vh 0 0 6vw; gap: 14px; background: linear-gradient(180deg, rgba(8,8,10,0.72) 0%, rgba(8,8,10,0.45) 45%, rgba(8,8,10,0) 70%); }
   #idle .vt h1 { font-size: 32px; }
   #vtitle { display: none; }
-  #stepnav { bottom: calc(46vh + 8px); }
+  #stepnav { bottom: calc(46vh + 8px); bottom: calc(46dvh + 8px); }
   body[data-stage='tech'] #stepnav { bottom: 6px; }
 }
 
@@ -667,6 +668,10 @@ body[data-stage='weave'] .panel.weave .size button.on { color: var(--ink); }
 .panel.weave input.thin:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(180, 67, 46, 0.3); }
 .panel.weave input.thin:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px rgba(180, 67, 46, 0.3); }
 @media (max-width: 759px) {
+  /* Every stage's panel is a bottom sheet on phones (the unscoped #left position above would pin it over the cloth). */
+  #left { top: auto; left: 0; bottom: 0; border-radius: 0; }
+  body[data-stage='draw'] #stepnav { white-space: nowrap; }
+  body[data-stage='draw'] #stepnav button { font-size: 13px; letter-spacing: 0.04em; }
   body[data-stage='weave'] #left { top: auto; left: 0; bottom: 0; border-radius: 0; background: rgba(237, 233, 224, 0.97); padding: 14px 16px; } /* the bottom sheet, under the view bar */
   .panel.weave .gloss { margin-bottom: 10px; }
 }

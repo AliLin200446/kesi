@@ -363,7 +363,7 @@ const fit = () => {
   const d = window.devicePixelRatio || 1;
   const narrow = canvas.clientWidth < 760;
   const l = narrow
-    ? { left: 12, right: 12, top: stage === 'draw' ? 104 : 64, bottom: stage === 'tech' ? (guide.el.offsetHeight || 380) + 60 : canvas.clientHeight * 0.46 + 12 }
+    ? { left: 12, right: 12, top: stage === 'draw' ? 104 : 64, bottom: stage === 'tech' ? (guide.el.offsetHeight || 380) + 60 : canvas.clientHeight * 0.46 + (stage === 'draw' ? 56 : 12) } // ① leaves room for the step line above the sheet
     // Hung like a picture: centred, a little above the middle, room all round
     // (the panels recede, so the cloth need not dodge them).
     : stage === 'weave' ? { left: 250, right: 250, top: 70, bottom: 40 }
@@ -1443,6 +1443,7 @@ const stepSkip = stepnav.querySelector<HTMLButtonElement>('.skip')!;
 const stepNext = stepnav.querySelector<HTMLButtonElement>('.next')!;
 const vtitle = document.getElementById('vtitle')!;
 const STEP_TEXT: Record<Stage, { en: string; next?: string; skip?: string }> = {
+  // On phones ① keeps its step line on one line: at 320 px wide it has ~4 px to spare.
   draw: { en: 'Draw the pattern in threads', next: 'Next: choose how it is woven', skip: 'Skip with the sample' },
   tech: { en: 'Choose how each part is woven', next: 'Next: weave it', skip: 'Use the defaults and skip' },
   weave: { en: 'On the loom' },

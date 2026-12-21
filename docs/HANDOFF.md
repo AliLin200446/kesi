@@ -918,3 +918,35 @@ Selectors (all exist): `#idle .begin` index.html:57; `#left .swatches > :nth-chi
 - Should 7: test pins the anchor depth (40×40 block: 4–6 from the edge; 4-wide strip: its middle).
 - Nit 1: anchor ties picked in two passes (best depth, then nearest the centre). Nit 2 / 4: README wording. Nits 3, 5, 6 left (the weave always ends before 27.4 s in the scripted run; harmless fade overlap; fallback match is fine for the fixed script).
 - Verified live at 1920×1080 in the browser pane: no mark late, script done in 29.2 s, address at 30.3 s from load; ① stalk + gold curl, ② 掼 / 长短戗 / next boundary / 搭梭 hover, ③ "Waiting for the block below", "Shuttle change", "Slit", then 戗 / 掼 on the following camera; off the loom, orbit, backlit, turn over; finish settles on the front. tsc clean, 185 tests, build OK.
+
+## REVIEW (phone-width ① Draw: bottom sheet + step line) — reviewer subagent, 2026-12-21
+
+Scope: the uncommitted diff on v2-integration (src/ui/style.css:669–674, src/main.ts:366). Read the diff and the surrounding cascade (#left at style.css:161, 319–331, 395, 621; #stepnav at 412, 458–465; idle 442; finish 506–515). Measured with `vite preview` in the browser pane (emulated touch phone) at 375×667, 390×844, 430×932, 320×568, plus ② and ③ at 390×844 and the desktop pane (935×734).
+
+Checklist
+1. 越界: pass. Two files, CSS + one line of `fit()`; no dependency.
+2. 契约一致性: n.a. No data or contract change.
+3. 边界情况 (measured): ① sheet / step line / camera inset top edge, in px from the top. 375×667: sheet top 399 (content 268 < 46vh 307), step line 324–352, cloth limit 304. 390×844: sheet 572, step line 419–448, cloth limit 400. 430×932: sheet 650, step line 467–495, cloth limit 447. 320×568: sheet 314, step line 270–299 at x 4–316 (fits, 4 px spare), cloth limit 251. The step line cannot overlap the sheet: the sheet is capped at 46vh (box-sizing border-box, style.css:16) and the line sits at 46vh + 8 px. The cloth keeps ≈19–20 px clear of the line at every size. ② narrow: #left `display: none` (style.css:254), unchanged. ③ narrow: sheet at the bottom with radius 0, as before. Desktop: #left at 14/76 with an 8 px radius, step line 14 px and wrapping as before. All new rules are inside `max-width: 759px`, and the `fit()` change is in the `narrow` branch only. Idle (style.css:442) and finished (510) still hide #left; untouched.
+4. 禁止伪造: n.a. Layout only.
+5. 常量出处: n.a. The 56 px / 13 px values are layout values, not craft facts.
+6. 测试与构建: `npx tsc --noEmit` clean; `npx vitest run` 17 files / 185 tests pass; `npm run build` OK (chunk-size warning only). No test (layout; checked by measurement).
+
+**must**: none.
+
+**should**
+1. style.css:463 vs main.ts:366: two different units for the same line. The step line is placed with `46vh`, but `fit()` reserves `canvas.clientHeight * 0.46`. On iOS Safari or Android Chrome with the toolbar showing, `vh` is the *large* viewport, so the line sits up to ~0.46 × the toolbar height (≈35–40 px) higher than the camera expects. That eats the ≈20 px margin and can put the line over the bottom of the cloth. The sheet's own `max-height: 46vh` (style.css:325) has the same mismatch (older code). Fix: use `dvh` for both narrow rules (`bottom: calc(46dvh + 8px)`, `max-height: 46dvh`, with the `vh` line kept first as a fallback). `canvas.clientHeight` already tracks the dynamic viewport. Not tested on a real phone.
+
+**nit**
+1. On tall phones the step line floats well above a short sheet: 124 px of empty band at 390×844 and 155 px at 430×932, because the sheet's content (~270 px) is shorter than 46vh. It reads as detached. If that matters, pin the sheet's height on ① (`body[data-stage='draw'] #left { height: 46vh }`), or place the line from the sheet's measured height. Design call.
+2. style.css:674: `top: auto; left: 0; bottom: 0; border-radius: 0;` on the ③ rule now duplicates line 671. It can drop to the background/padding only. The root cause is the unscoped `#left { left: 14px; top: 76px }` at style.css:395. Moving it into `@media (min-width: 760px)` would make both overrides unnecessary (optional cleanup).
+3. At 320 px wide the nowrap line has 4 px to spare. Any longer copy in `STEP_TEXT.draw` (main.ts:1446) will clip on both sides (centred with translateX). Worth a comment by the strings.
+
+**Not verified**: real iOS/Android devices (dynamic toolbar, safe-area inset at the bottom of the sheet), landscape phones, and the `?tour=1` run (desktop only, unaffected).
+
+**Blockers**: none.
+
+## DONE · phone-width ① and the tour's last frame (2026-12-21, Claude)
+
+- Found at the production check: on phones ① pinned its panel over the cloth (the unscoped `#left` rule at style.css:395 beat the narrow rule). Now a bottom sheet in every stage; ① keeps its step line on one line, and the camera fit leaves room for it.
+- Should 1: `dvh` after the `vh` fallbacks for the sheet height and the step line, so they match `canvas.clientHeight` under mobile toolbars. Nit 3: comment by `STEP_TEXT.draw`. Nits 1–2 left (design call; a later cascade cleanup).
+- Tour: the cursor closes the view menu after Turn over, so the last frame is clean. Re-timed at 1920×1080: no mark late, done in 29.2 s.
