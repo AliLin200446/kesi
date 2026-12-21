@@ -26,8 +26,9 @@ import { drawScroll, scrollLayout } from './export/mount';
 import { drawSeal, SEAL_SVG } from './ui/seal';
 import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
 import { TechniqueGuide } from './ui/technique-guide';
+import { GuideOverlay, type OverlayFrame } from './ui/guide-overlay';
 import { DEBUG } from './ui/debug';
-import { applyChoice, BOUNDARY_CHOICES, choicePreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, type ChoiceKey, type CloudPreview, type Target } from './weave/guide';
+import { applyChoice, BOUNDARY_CHOICES, choicePreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, targetAnchor, type ChoiceKey, type CloudPreview, type Target } from './weave/guide';
 import { markSelection, pickAt, sameSelection, type Selection } from './interact/pick';
 import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild } from './weave/assemble';
 import { packStateTexture } from './weave/build';
@@ -353,6 +354,8 @@ function redo(): void {
 }
 
 // ---- Layout / camera ----
+/** ② the right column's share of the width (wide screens); style.css #guide matches. */
+const GUIDE_COLUMN = 0.35;
 const extent = () => ({ width: drawing.warps, height: drawing.rows * drawing.cellAspect });
 const fit = () => {
   const d = window.devicePixelRatio || 1;
@@ -362,8 +365,8 @@ const fit = () => {
     // Hung like a picture: centred, a little above the middle, room all round
     // (the panels recede, so the cloth need not dodge them).
     : stage === 'weave' ? { left: 250, right: 250, top: 70, bottom: 40 }
-    // ② The guide's pictures sit below the cloth.
-    : stage === 'tech' ? { left: 160, right: 160, top: 96, bottom: (guide.el.offsetHeight || 380) + 96 }
+    // ② The cloth fills the left ~65%; the choices are the right column (35%).
+    : stage === 'tech' ? { left: 56, right: canvas.clientWidth * GUIDE_COLUMN + 56, top: 84, bottom: 96 }
     : { left: 300, right: 300, top: 116, bottom: 170 };
   return fitCamera(extent(), canvas.width, canvas.height, {
     left: l.left * d, right: l.right * d, top: l.top * d, bottom: l.bottom * d,
@@ -571,6 +574,10 @@ function selectionColors(): [number, number] {
 /** The places the guide asks about, for the current regions. */
 let guideList: Target[] = [];
 let guideFor: Regions | null = null;
+/** The stacked guide's last height (narrow screens), to refit when it changes. */
+let guideH = 0;
+/** The undo stack's depth on entering ②: ② Undo goes no further back (① strokes stay). */
+let techUndoFloor = 0;
 const choiceParams = () => ({ guanStep: expert.guanStep, outlineWidth: expert.outlineWidth, join: joinEdge() });
 let previewCache: { key: string; map: Map<ChoiceKey, CloudPreview> } | null = null;
 /** The sample cloud woven with every choice, by the real build; rebuilt when the parameters change. */
@@ -584,9 +591,18 @@ function guidePreviews(): Map<ChoiceKey, CloudPreview> {
   }
   return previewCache.map;
 }
+/** Where each place's leader line starts, in cell units (weave/guide.ts targetAnchor); per regions. */
+let anchors = new Map<string, [number, number] | null>();
+const placeKey = (t: Target) => `${t.kind}:${t.id}`;
+function anchorOf(t: Target): [number, number] | null {
+  const k = placeKey(t);
+  if (!anchors.has(k)) anchors.set(k, targetAnchor(regions, drawing.warps, drawing.rows, t, drawing.cellAspect));
+  return anchors.get(k)!;
+}
 function syncGuideList(): void {
   if (guideFor === regions) return;
   guideFor = regions;
+  anchors = new Map();
   guideList = guideTargets(regions);
   // New regions (a redrawn pattern, undo across a drawing change): the old place may be gone.
   if (selection && !(selection.kind === 'region' ? regions.regions[selection.id] : regions.boundaries[selection.id])) selection = null;
@@ -631,7 +647,42 @@ function updateGrid(): void {
     guan: rt?.kind === 'guan' ? rt.colors : null,
     horizontalOnly: t?.kind === 'boundary' && regions.boundaries[t.id].vEdges.length === 0,
     guanOk: t?.kind === 'region' && guanApplies(regions, t.id),
+    canUndo: undoStack.length > techUndoFloor, // only ② choices, not ① strokes
   });
+  // Narrow screens stack the guide under the cloth: when its height changes, refit so they do not overlap.
+  if (stage === 'tech' && canvas.clientWidth < 760 && guide.el.offsetHeight !== guideH) {
+    guideH = guide.el.offsetHeight;
+    Object.assign(cam, fit());
+  }
+}
+/** Cell units (warp, row; row 0 at the bottom) to css px on screen, for the 2D stages. */
+function cellToCss(w: number, r: number): [number, number] {
+  const dpr = window.devicePixelRatio || 1;
+  const rc = canvas.getBoundingClientRect();
+  return [
+    ((w - cam.cx) * cam.scale + canvas.width / 2) / dpr + rc.left,
+    (canvas.height / 2 - (r * drawing.cellAspect - cam.cy) * cam.scale) / dpr + rc.top,
+  ];
+}
+/** Each dot's accessible name tells it apart from the others (screen readers only). */
+const placeLabel = (t: Target) =>
+  `Ask about ${t.kind === 'region' ? 'a block' : 'a boundary'}, place ${guideList.findIndex((x) => x.kind === t.kind && x.id === t.id) + 1} of ${guideList.length}`;
+/** ② what the overlay shows now: the place asked about, the other places, where the line ends. */
+function overlayFrame(): OverlayFrame {
+  const cur = selection;
+  const ca = cur ? anchorOf(cur) : null;
+  const lr = guide.labelEl.getBoundingClientRect();
+  return {
+    current: cur && ca ? { key: placeKey(cur), at: cellToCss(ca[0], ca[1]), label: placeLabel(cur) } : null,
+    others: guideList
+      .filter((t) => !cur || placeKey(t) !== placeKey(cur))
+      .flatMap((t) => {
+        const a = anchorOf(t);
+        return a ? [{ key: placeKey(t), at: cellToCss(a[0], a[1]), label: placeLabel(t) }] : [];
+      }),
+    end: lr.width ? [lr.left - 12, lr.top + lr.height / 2] : null,
+    maxX: guide.el.getBoundingClientRect().left,
+  };
 }
 const joinEdge = () => ({ kind: 'join' as const, interval: expert.joinInterval, ...(expert.joinMinLength > 0 ? { minLength: expert.joinMinLength } : {}) });
 
@@ -677,6 +728,7 @@ drawPanel.setHistory(false, false);
 const guide = new TechniqueGuide(document.body, {
   onChoose,
   onStep: guideStep,
+  onUndo: () => { if (undoStack.length > techUndoFloor) undo(); },
   onDefaultEdge: (k) => {
     if (assignments.defaultEdge.kind === k) return;
     pushUndo();
@@ -720,45 +772,53 @@ const guide = new TechniqueGuide(document.body, {
   },
 });
 
+// ② leader line, dots and magnifier. A dot asks about its place.
+const guideOverlay = new GuideOverlay(document.body, (key) => {
+  const t = guideList.find((x) => placeKey(x) === key);
+  if (!t) return;
+  selection = t;
+  uploadHilite();
+  updateGrid();
+}, () => (dirty = true));
+guide.el.addEventListener('scroll', () => (dirty = true), { passive: true }); // the line follows the label
 // Weave the ② pictures while the browser is idle, so the first visit to ② does not wait for them.
 (window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500)))(() => guidePreviews());
 
-// Weave stage controls.
+// Weave stage controls: a quiet album leaf. 通经断纬 stands as the spine;
+// three groups (View, Weaving, Keep) under small headings, set apart by fine
+// rules; every option is a line of text, the chosen one marked by a small
+// vermilion dot (style.css, "③ panel").
 const weavePanel = document.createElement('section');
 weavePanel.className = 'panel weave';
 weavePanel.innerHTML = `
-  <p class="hint"><span lang="zh">通经断纬</span> tongjing duanwei <span class="en">— continuous warp, discontinuous weft: one shuttle per colour block, slits where colours meet.</span></p>
-  <div class="row view">
-    <button data-v="loom">On the loom</button>
-    <button data-v="off">Off the loom</button>
-  </div>
-  <div class="row col">
-    <button data-t="follow">Follow the shuttle</button>
-  </div>
-  <div class="lbl">Weaving</div>
-  <div class="row play">
-    <button class="playbtn">▶ Weave</button>
-    <button class="mode on" data-mode="regions">By block</button>
-    <button class="mode" data-mode="rows">Row by row</button>
-  </div>
-  <div class="row size"><input type="range" min="0" max="1000" step="1" value="1000" class="progress" aria-label="Progress"><output class="progress-out debug-only"></output></div>
-  <div class="row size"><span class="lbl">Speed</span><input type="range" min="0" max="1000" step="1" value="500" class="speed" aria-label="Speed"><output class="speed-out debug-only"></output></div>
-  <p class="caption debug-only"></p>
-  <div class="regionbars debug-only"></div>
-  <p class="note mode-note"></p>
-  <div class="lbl">Save</div>
-  <div class="export">
-    <div class="row"><select class="exp-scene" aria-label="Scene"><option value="loom">On the loom</option><option value="off">Off the loom</option></select><select class="exp-size" aria-label="Size"><option value="4K">4K</option><option value="1080p">1080p</option></select></div>
-    <div class="row">
-      <button data-exp="front">Front</button>
-      <button data-exp="back">Back</button>
-      <button data-exp="backlit">Backlit</button>
-    </div>
-    <label class="mount"><input type="checkbox" class="exp-mount"> Hanging scroll</label>
-    <div class="row">
-      <button data-exp="card">Record card</button>
-      <button data-exp="video">Video</button><span class="note inline">Chrome only</span>
-    </div>
+  <div class="spine"><span class="zh" lang="zh">通经断纬</span><span class="pinyin">tongjing duanwei</span></div>
+  <div class="leaf">
+    <p class="gloss">continuous warp, discontinuous weft: one shuttle per colour block, slits where colours meet</p>
+    <section class="grp" aria-label="View">
+      <h3>View</h3>
+      <div class="pair"><button data-v="loom">On the loom</button><span class="bar" aria-hidden="true"></span><button data-v="off">Off the loom</button></div>
+      <div class="opt"><button data-t="follow">Follow the shuttle</button></div>
+    </section>
+    <section class="grp" aria-label="Weaving">
+      <h3>Weaving</h3>
+      <div class="opt"><button class="playbtn">Pause</button></div>
+      <div class="pair"><button class="mode on" data-mode="regions">By block</button><span class="bar" aria-hidden="true"></span><button class="mode" data-mode="rows">Row by row</button></div>
+      <p class="mode-note">Each block waits only for the cloth beneath it.</p>
+      <div class="line"><span class="lbl">Progress</span><input type="range" min="0" max="1000" step="1" value="1000" class="progress thin" aria-label="Progress"><output class="progress-out debug-only"></output></div>
+      <div class="line"><span class="lbl">Speed</span><input type="range" min="0" max="1000" step="1" value="500" class="speed thin" aria-label="Speed"><output class="speed-out debug-only"></output></div>
+      <p class="caption debug-only"></p>
+      <div class="regionbars debug-only"></div>
+    </section>
+    <section class="grp export" aria-label="Keep">
+      <h3>Keep</h3>
+      <div class="opt"><button data-exp="front">Front</button></div>
+      <div class="opt"><button data-exp="back">Back</button></div>
+      <div class="opt"><button data-exp="backlit">Backlit</button></div>
+      <div class="opt"><button class="exp-mount" aria-pressed="false">Hanging scroll</button></div>
+      <div class="opt"><button data-exp="card">Record card</button></div>
+      <div class="opt"><button data-exp="video">Video</button><span class="aside">Chrome only</span></div>
+      <div class="pair size"><button data-size="1080p" aria-label="Size 1080p" aria-pressed="false">1080p</button><span class="bar" aria-hidden="true"></span><button data-size="4K" class="on" aria-label="Size 4K" aria-pressed="true">4K</button></div>
+    </section>
   </div>`;
 left.appendChild(weavePanel);
 const weaveBtns = [...document.querySelectorAll<HTMLButtonElement>('[data-t]')]; // panel (follow) and the view bar
@@ -853,7 +913,7 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
   }
   const saved = { k: weaving.k, playing: weaving.playing };
   exportSilk = { ...silk };
-  const scene = expScene.value as ExportScene;
+  const scene: ExportScene = loomUi.view === 'off' ? 'off' : 'loom'; // what the visitor is looking at
   const ac = new AbortController();
   const cover = document.createElement('div');
   cover.className = 'export-cover';
@@ -880,7 +940,7 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
       download(blob, scene === 'loom' ? `kesi-loom-weaving-${size}.mp4` : `kesi-orbit-backlight-back-${size}.mp4`);
       toast('Video saved.');
       if (DEBUG) console.info(`video ${(blob.size / 1e6).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s`);
-    } else if (expMount.checked && kind !== 'back') {
+    } else if (expMount && kind !== 'back') {
       // 立轴装裱: the cloth off the loom, face-on, mounted as a hanging scroll.
       download(await mountedBlob(await exportImage(exportHost, size, kind, 'off'), size, kind), `kesi-scroll-${kind}-${size}.png`);
     } else {
@@ -903,9 +963,19 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
     dirty = true;
   }
 }
-const expSize = weavePanel.querySelector<HTMLSelectElement>('.exp-size')!;
-const expScene = weavePanel.querySelector<HTMLSelectElement>('.exp-scene')!;
-const expMount = weavePanel.querySelector<HTMLInputElement>('.exp-mount')!; // off by default
+let expSize: ExportSize = '4K';
+let expMount = false; // the hanging scroll mount: off by default
+const mountBtn = weavePanel.querySelector<HTMLButtonElement>('.exp-mount')!;
+mountBtn.onclick = () => {
+  expMount = !expMount;
+  mountBtn.classList.toggle('on', expMount);
+  mountBtn.setAttribute('aria-pressed', String(expMount));
+};
+const sizeBtns = [...weavePanel.querySelectorAll<HTMLButtonElement>('[data-size]')];
+sizeBtns.forEach((b) => (b.onclick = () => {
+  expSize = b.dataset.size as ExportSize;
+  sizeBtns.forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+}));
 /** The cloth's rectangle in a still of w × h px (face-on, off the loom). */
 function clothRectPx(o: Orbit, w: number, h: number): { x: number; y: number; w: number; h: number } {
   const fr = orbitFrame(o, w / h);
@@ -944,7 +1014,7 @@ async function mountedBlob(still: Blob, size: ExportSize, view: ImageView): Prom
   return new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('PNG encoding failed'))), 'image/png'));
 }
 weavePanel.querySelectorAll<HTMLButtonElement>('[data-exp]').forEach((b) =>
-  b.addEventListener('click', () => void runExport(b.dataset.exp as ImageView | 'card' | 'video', expSize.value as ExportSize)),
+  b.addEventListener('click', () => void runExport(b.dataset.exp as ImageView | 'card' | 'video', expSize)),
 );
 // ---- Weaving (分区推进, REGION-SCHEDULING) ----
 // The schedule gives every cell a step; at step k cells of earlier steps are
@@ -1080,7 +1150,7 @@ function closeFinish(moveBack = true): void {
 }
 finishEl.querySelectorAll<HTMLButtonElement>('[data-f]').forEach((b) => (b.onclick = async () => {
   const f = b.dataset.f;
-  if (f === 'image') void runExport('front', expSize.value as ExportSize);
+  if (f === 'image') void runExport('front', expSize);
   else if (f === 'card' && cardPromise) download(await cardPromise, 'kesi-weaving-record.png'); // waits if not ready yet
   else if (f === 'again') {
     closeFinish(); // the camera eases back while the weave begins
@@ -1238,11 +1308,9 @@ function updateWeaveUi(force = false): void {
   // Step counts are data: shown only with ?debug=1 (the output is hidden otherwise).
   progressOut.textContent = k === null || !sch || k >= total ? 'done' : `${Math.floor(k)} / ${total}`;
   if (document.activeElement !== progressEl) progressEl.value = String(k === null || !total ? 1000 : Math.round((Math.min(k, total) / total) * 1000));
-  playBtn.textContent = weaving.playing ? '❚❚ Pause' : '▶ Weave';
-  modeBtns.forEach((b) => b.classList.toggle('on', b.dataset.mode === weaving.mode));
-  modeNote.innerHTML = weaving.mode === 'regions'
-    ? 'Each block waits only for the cloth beneath it.'
-    : 'Row by row, bottom to top. The same cloth, woven another way.';
+  playBtn.textContent = weaving.playing ? 'Pause' : k === null || k >= total ? 'Weave again' : 'Resume';
+  modeBtns.forEach((b) => { b.classList.toggle('on', b.dataset.mode === weaving.mode); b.setAttribute('aria-pressed', String(b.dataset.mode === weaving.mode)); });
+  modeNote.classList.toggle('shown', weaving.mode === 'regions'); // fades in only for By block
   // Schedule captions and region progress are the data layer (?debug=1).
   if (!DEBUG || !sch || !build || k === null || k >= total) {
     captionEl.innerHTML = '';
@@ -1305,7 +1373,7 @@ function syncWeave(): void {
     b.classList.toggle('on', on[b.dataset.t!]);
     b.setAttribute('aria-pressed', String(!!on[b.dataset.t!]));
   });
-  viewBtns.forEach((b) => b.classList.toggle('on', b.dataset.v === loomUi.view));
+  viewBtns.forEach((b) => { b.classList.toggle('on', b.dataset.v === loomUi.view); b.setAttribute('aria-pressed', String(b.dataset.v === loomUi.view)); });
   weaveBtns.forEach((b) => b.dataset.t === 'follow' && (b.disabled = loomUi.view !== 'loom'));
   syncViewbar();
 }
@@ -1413,6 +1481,10 @@ function placeTitle(): void {
   if (stage === 'weave') {
     x = window.innerWidth - 190;
     y = Math.round(window.innerHeight * 0.3);
+  } else if (stage === 'tech' && canvas.clientWidth >= 760) {
+    // ② at the head of the right column, above the question.
+    x = canvas.clientWidth * (1 - GUIDE_COLUMN) + 36;
+    y = 72;
   } else {
     const e = extent();
     x = ((e.width - cam.cx) * cam.scale + canvas.width / 2) / dpr + 26;
@@ -1427,7 +1499,7 @@ recede.add(() => document.getElementById('stats'));
 /** What cannot be seen cannot be focused: the idle screen when not idle, the
  * interface while idle, and panels that have receded. */
 function syncInert(): void {
-  const ui = ['left', 'stages', 'stepnav', 'stats', 'source', 'viewbar', 'guide'].map((id) => document.getElementById(id));
+  const ui = ['left', 'stages', 'stepnav', 'stats', 'source', 'viewbar', 'guide', 'guide-lines'].map((id) => document.getElementById(id));
   ui.push(document.querySelector<HTMLElement>('.lil-gui.root'));
   for (const el of ui) if (el) el.inert = idle || el.classList.contains('receded');
   document.getElementById('idle')!.inert = !idle;
@@ -1439,6 +1511,8 @@ function setStage(s: Stage): void {
   stageBtns.forEach((b) => b.classList.toggle('on', b.dataset.stage === s));
   drawPanel.el.hidden = s !== 'draw';
   guide.el.hidden = s !== 'tech';
+  if (s === 'tech') techUndoFloor = undoStack.length;
+  if (s !== 'tech') guideOverlay.hide();
   weavePanel.hidden = s !== 'weave';
   if (s !== 'weave') annos.clear();
   if (s !== 'weave') {
@@ -2039,6 +2113,9 @@ function frame(now: number): void {
     else {
       renderer.render(cam, view, { ...silk, mode: 'draft' }, undefined, [0.922, 0.91, 0.882]); // --wall
       placeTitle(); // the camera may have moved
+      // Same task as the render: the magnifier copies the frame just drawn.
+      if (stage === 'tech' && canvas.clientWidth >= 760) guideOverlay.frame(overlayFrame(), canvas);
+      else guideOverlay.hide();
     }
     dirty = stage === 'weave' && weaving.playing && loomUi.m < 1; // shuttles move every frame
   }

@@ -804,3 +804,56 @@ Checklist
 - **Review fixes:** should 1 (export cover frame count) → `.exp-n` is debug-only. Nit 2: 「Still there?」 is light in ③.
 - **Left as is:** nit 1, the card's "Slits" counts slits of at least `slitMinRun` rows (default 1). Nit 3, "2 / 8" is navigation. Nit 4, the swatch marks are accurate and not exaggerated (gap widened to 6 px). Nit 5, the control values are inputs, not data. Old Chinese-text CSS rules are harmless; to clean up later.
 - **Checks:** tsc, 180 tests and build pass. Browser 1600×1000: idle, ①, ②, ③ and finish show no Chinese sentences and no stats; `?debug=1` shows them.
+
+## REVIEW (② cloth + leader line + choices, ③ album-leaf panel) — reviewer subagent, 2026-12-21
+
+Scope: the uncommitted tree on v2-integration (README.md, src/main.ts, src/ui/style.css, src/ui/technique-guide.ts, src/weave/guide.ts + guide.test.ts, new src/ui/guide-overlay.ts). Read the diff; checked in a new background tab on :5261 (`?idle=0`) at 935×734 and 390×844: ② first place, Next (class/opacity sampled over 1.5 s), a 木梳戗 click, Undo; ③ panel wide and narrow.
+
+Checklist
+1. 越界: pass. Only the ② / ③ UI, `targetAnchor` (weave/guide.ts) and its test. No new dependency.
+2. 契约一致性: pass. No contract type changed. `targetAnchor` follows the conventions: vEdge `r*(warps-1)+g` → x = g+1 (the gap), y in rows from the bottom; hEdge `r*warps+w` → y = r+1. `cellToCss` (main.ts:657) is the exact inverse of `screenToCloth` (camera.ts:37), incl. `cellAspect` and dpr.
+3. 边界情况:
+   - One colour / no places: `guideTargets` is [] → `selection` null → `current` null → `.empty` hides line and magnifier, no dots (read code).
+   - Place not in guideList (clicked on the cloth): `current` still drawn; all guideList places become dots; count hidden; Next goes to the first place (read code).
+   - Fade machine (live): Next → `.moving` at once, opacity 0.89 → 0.03 by 300 ms, at ~400 ms the path jumps to the new place and fades in to 1 by ~800 ms. Rapid clicks during the fade take the latest key (timer clears `shownKey`). hide() during a move is harmless (the timer only removes `.moving` and marks dirty).
+   - Magnifier: renderer uses `preserveDrawingBuffer: true` (renderer.ts:113) and copies right after the render in frame() (main.ts:2112), so it is safe either way. A 木梳戗 click showed the teeth in the magnifier and on the cloth at once; Undo restored it.
+   - Stage change / narrow: setStage hides the overlay (main.ts:1510); frame() hides it below 760 px; idle/fading make it transparent and dots unclickable (style.css:609–610). Narrow ② stacks as before, no line (live 390 px).
+   - Pointer events: container `pointer-events:none`, only `.dot` is `auto`; dots are siblings of the canvas, so a dot click does not start a pan/pick.
+4. 禁止伪造: pass. Line, ring, dots are UI markers placed from `targetAnchor`; the magnifier is a pixel copy of the real frame; the choice re-weaves through `applyChoice` + `rebuild`. Nothing drawn by hand.
+5. 常量出处: pass. MAG / ZOOM / FADE_OUT / GUIDE_COLUMN are layout values. No new numbers in copy (see nit 4).
+6. 测试与构建: `npx tsc --noEmit` clean; `npx vitest run` 16 files / 181 tests pass; `npx vite build` ok (chunk-size warning only).
+
+**must**: none.
+
+**should**
+1. guide.ts:146–158 (`targetAnchor`, region): "the cell nearest the centre of mass" lands on the rim of a hole for a region with holes. On the demo cloud the first place (the cream cloud, "1 / 8") anchors at css (329.7, 352.7), right on the edge of the brown ring, and the dots for the ring boundary (331, 353) and the grey block (340, 349) sit on top of the current ring (live). The line seems to point at the brown ring, the magnifier shows cream/brown/grey, and two 12 px dots overlap each other and the ring, so they are hard to click — the very "which place?" confusion the user wanted gone. Fix: anchor at the region's most interior cell (max distance to any other region, a two-pass chamfer distance transform over the bbox; ties toward the centroid), and/or in `overlayFrame` nudge dots that fall within ~16 px of the current ring or each other. Add a test that a large ground region with a hole anchors ≥ k cells from its border.
+2. main.ts:727 + 648: the new visible Undo in ② shares the drawing undo stack. On a visitor who drew in ①, Undo is enabled on arrival at ② and its first press undoes a brush stroke (the pattern changes under the guide, selection resets). Undo existed by keyboard before, but a button labelled in the ② column reads as "undo my last choice". Fix: enable it only while the top snapshot is a ② change (e.g. record `undoStack.length` on entering ② and disable at or below it), or label/limit accordingly.
+
+**nit**
+1. guide-overlay.ts:98–114: during the fade-out the dots move at once (the new current's dot vanishes, the old current's dot appears under the fading ring). Consider holding `syncDots` until the move ends, or fading `.dots` with the line.
+2. guide-overlay.ts:110 / main.ts:665: every dot has the same accessible name ("Ask about this block/boundary"); screen-reader users cannot tell them apart. Add the index or colour name (e.g. "Ask about block 3 of 8"). `#guide-lines` is also not in `syncInert`'s list (main.ts:1497), so dots stay keyboard-focusable while idle.
+3. technique-guide.ts:174–177: the region chip is the region's own colour; for the cream cloud it is near-white on the moon-white column (barely visible in the screenshot). A 1 px ink border at this size would help. Also `.where` keeps stale content when there is no target.
+4. main.ts:816: "1080p | 4K" was not in the user's Keep list; it is a control value, so allowed, but it is the one visible number on the leaf. The size buttons also lack `aria-pressed` (mode/view/mount have it).
+5. main.ts:1307: at the end the play line says "Weave again" (the user asked for Pause / Resume). Reasonable, but mention it.
+6. style.css:650–651: the hidden mode-note is only `opacity:0; max-height:0`; screen readers still read it in Row by row. Add `visibility:hidden` (with a delayed transition) when not `.shown`.
+7. Dead CSS now: style.css:177–179 and 555–557 (`.panel .hint`), 212 and 344 (`.panel .size input` — `.size` is now a button pair). Harmless.
+8. style.css:621–624: the leaf has a fairly strong drop shadow (0 18px 44px, 0.28) on the dark weave stage; it reads as a floating card rather than a page. Consider a lighter shadow; the user asked for no boxes.
+9. guide-overlay.ts:74–76: the first appearance on entering ② is instant (display:none → shown), not a fade like later moves.
+
+**Not verified**: the 760–1000 px range for the boundary's three-column cards (arithmetic: cards ~60–85 px wide at 760 px); reduced-motion live; the ③ panel's recede-on-approach timing with a real pointer; the weave animation in a foreground tab.
+
+**Blockers**: none.
+
+## DONE · ② leader-line layout, ③ album-leaf panel (2026-12-21, Claude)
+
+- **What:** ② cloth (left ~65%) + leader line + choices (right column 35%): the asked place stays lit; a fine line runs from `targetAnchor` through a 3× magnifier (copied from the GL frame in the same task) to "This block" / "This boundary"; other places are dots; moves fade out and in; a click weaves at once; Undo in the column. ③ panel as an album leaf: 通经断纬 spine, View / Weaving / Keep under small headings and fine rules, text options with a vermilion dot, thin sliders, Pause / Resume, the By block note only for By block. Exports follow the current view.
+- **Review fixes:**
+  - should 1: a region now anchors at its most interior cell (chamfer distance), not the rim of a hole; new test with a holed block.
+  - should 2: ② Undo only undoes ② choices (floor set on entering ②).
+  - nits: dots have distinct accessible names; `#guide-lines` is in `syncInert`; size buttons have `aria-pressed`; the hidden mode note is `visibility: hidden`; a lighter leaf shadow.
+- **Left as is:**
+  - The "1080p | 4K" size line, and "Weave again" at the end (both kept for function; noted to the user).
+  - The first fade on entering ②.
+  - Unused older CSS.
+  - Two dots that overlap at the ring (the ring and its hole are both places).
+- **Checks:** tsc, 182 tests and build pass. Browser 1600×1000: line, dots, magnifier, choose → cloth rebuilt at once, Undo. 390×844: stacked ② without a line (refits to the guide's height), ③ bottom sheet.

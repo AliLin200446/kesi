@@ -131,6 +131,88 @@ export function guideTargets(reg: Regions, max = 4): Target[] {
   return out;
 }
 
+/**
+ * Where on the cloth a guided place is pointed at (the leader line's start),
+ * in cell units: x in warps, y in rows (row 0 at the bottom), fractional.
+ * A region: its most interior cell (inside it, away from holes and
+ * neighbours). A boundary: the middle of its longest straight run of
+ * vertical edges, where slits, joins and teeth show best; with no vertical
+ * edge, the middle of its horizontal edges.
+ */
+export function targetAnchor(reg: Regions, warps: number, rows: number, t: Target, cellAspect = 1): [number, number] | null {
+  if (t.kind === 'region') {
+    const r = reg.regions[t.id];
+    if (!r) return null;
+    // Its most interior cell (farthest from any other colour, a two-pass
+    // chamfer distance with rows weighted by the cell aspect), so the line
+    // never starts on the rim of a hole or at a neighbour's edge. Ties go
+    // to the cell nearest the region's centre of mass.
+    const [w0, r0, w1, r1] = r.bbox;
+    const bw = w1 - w0 + 2, bh = r1 - r0 + 2; // one cell of margin: outside counts as another colour
+    const D = new Float32Array(bw * bh);
+    let sx = 0, sy = 0, n = 0;
+    for (let y = 0; y < bh; y++)
+      for (let x = 0; x < bw; x++) {
+        const cx = x + w0 - 1, cy = y + r0 - 1;
+        const inside = cx >= w0 && cx < w1 && cy >= r0 && cy < r1 && reg.regionId[cy * warps + cx] === t.id;
+        D[y * bw + x] = inside ? Infinity : 0;
+        if (inside) { sx += cx + 0.5; sy += cy + 0.5; n++; }
+      }
+    if (!n) return null;
+    const dx = 1, dy = cellAspect, dd = Math.hypot(dx, dy);
+    for (let y = 1; y < bh; y++)
+      for (let x = 1; x < bw - 1; x++) {
+        const k = y * bw + x;
+        if (D[k] === 0) continue;
+        D[k] = Math.min(D[k], D[k - 1] + dx, D[k - bw] + dy, D[k - bw - 1] + dd, D[k - bw + 1] + dd);
+      }
+    for (let y = bh - 2; y >= 0; y--)
+      for (let x = bw - 2; x >= 1; x--) {
+        const k = y * bw + x;
+        if (D[k] === 0) continue;
+        D[k] = Math.min(D[k], D[k + 1] + dx, D[k + bw] + dy, D[k + bw + 1] + dd, D[k + bw - 1] + dd);
+      }
+    const mx = sx / n, my = sy / n;
+    let best: [number, number] = [mx, my], bd = -1, bc = Infinity;
+    for (let y = 1; y < bh - 1; y++)
+      for (let x = 1; x < bw - 1; x++) {
+        const d = D[y * bw + x];
+        if (d === 0) continue;
+        const cx = x + w0 - 1 + 0.5, cy = y + r0 - 1 + 0.5;
+        const c = (cx - mx) ** 2 + ((cy - my) * cellAspect) ** 2;
+        if (d > bd + 1e-6 || (Math.abs(d - bd) <= 1e-6 && c < bc)) { bd = d; bc = c; best = [cx, cy]; }
+      }
+    return best;
+  }
+  const b = reg.boundaries[t.id];
+  if (!b) return null;
+  const gaps = warps - 1;
+  if (b.vEdges.length) {
+    // Longest run of the same gap on consecutive rows.
+    const byGap = new Map<number, number[]>();
+    for (const e of b.vEdges) {
+      const r = Math.floor(e / gaps), g = e - r * gaps;
+      (byGap.get(g) ?? byGap.set(g, []).get(g)!).push(r);
+    }
+    let best = { g: 0, a: 0, len: 0 };
+    for (const [g, rs] of byGap) {
+      rs.sort((x, y) => x - y);
+      let a = rs[0];
+      for (let i = 1; i <= rs.length; i++) {
+        if (i < rs.length && rs[i] === rs[i - 1] + 1) continue;
+        const len = rs[i - 1] - a + 1;
+        if (len > best.len) best = { g, a, len };
+        if (i < rs.length) a = rs[i];
+      }
+    }
+    return [best.g + 1, best.a + best.len / 2];
+  }
+  if (!b.hEdges.length) return null;
+  const mid = b.hEdges[Math.floor(b.hEdges.length / 2)];
+  const r = Math.floor(mid / warps);
+  return [mid - r * warps + 0.5, Math.min(rows, r + 1)];
+}
+
 // ---- Large previews: the sample cloud woven with each choice ----
 
 export interface CloudPreview {

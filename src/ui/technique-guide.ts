@@ -1,10 +1,13 @@
 /**
- * ② 织法, guided (UX brief, step 4). One place on the cloth is highlighted at
- * a time — first a colour region, then a boundary — with one question and
- * large side-by-side pictures: the sample cloud woven with each choice by
- * the real rules (weave/guide.ts). Clicking a picture uses that choice for
- * the highlighted place. 上一处 / 下一处 move through the places; the step
- * bar's 全部用默认、跳过 skips it all. Fine-tuning sits under 细调.
+ * ② 织法, guided: the right column of the cloth + leader line + choices
+ * layout (the line, dots and magnifier are ui/guide-overlay.ts). One place
+ * on the cloth is asked about at a time — a colour region ("This block") or
+ * a boundary ("This boundary") — with large pictures of each choice woven
+ * by the real rules (weave/guide.ts) on a sample. Clicking a picture weaves
+ * that choice into the place on the cloth at once; the cloth, not the
+ * sample, is the real result. Previous / Next move through the places; the
+ * step bar's "Use the defaults and skip" skips it all. Fine-tuning sits
+ * under Fine-tune.
  */
 import { BOUNDARY_CHOICES, REGION_CHOICES, type ChoiceDef, type ChoiceKey, type CloudPreview, type Target } from '../weave/guide';
 import { FLAG_JOIN_RIGHT, FLAG_SLIT_RIGHT } from '../weave/state';
@@ -12,6 +15,7 @@ import { FLAG_JOIN_RIGHT, FLAG_SLIT_RIGHT } from '../weave/state';
 export interface GuideHooks {
   onChoose(key: ChoiceKey): void;
   onStep(delta: -1 | 1): void;
+  onUndo(): void;
   onDefaultEdge(kind: 'slit' | 'join'): void;
   onOutlineWidth(w: 1 | 2): void;
   onQiangParams(bandWidth: number, tooth: number): void;
@@ -33,6 +37,7 @@ export interface GuideView {
   outlineWidth: 1 | 2 | null;
   qiang: { bandWidth: number; tooth: number } | null;
   guan: number[] | null;
+  canUndo: boolean;
   /** The boundary has no vertical edge: 戗 teeth (along the weft) cannot leave it. */
   horizontalOnly: boolean;
   /** 掼 has a boundary to step in from (false: the only region, or one with no neighbour). */
@@ -46,6 +51,7 @@ export class TechniqueGuide {
   private q: HTMLElement;
   private sample: HTMLElement;
   private where: HTMLElement;
+  private undoBtn: HTMLButtonElement;
   private cardsEl: HTMLElement;
   private noteEl: HTMLElement;
   private count: HTMLElement;
@@ -65,16 +71,17 @@ export class TechniqueGuide {
     this.el.id = 'guide';
     this.el.innerHTML = `
       <header aria-live="polite">
-        <h2 id="guide-q"></h2>
         <p class="where"></p>
+        <h2 id="guide-q"></h2>
       </header>
       <div class="cards" role="group" aria-labelledby="guide-q"></div>
-      <p class="sample">Sample swatch: two colours, one straight boundary, woven by the same rules.</p>
+      <p class="sample"></p>
       <p class="note"></p>
       <div class="nav">
         <button class="prev">← Previous</button>
         <span class="count"></span>
         <button class="next">Next →</button>
+        <button class="undo">Undo</button>
       </div>
       <details class="more"><summary>Fine-tune</summary>
         <div class="row seg outline-width"><span class="lbl">Outline width</span><button data-w="1">1 warp</button><button data-w="2">2 warps</button></div>
@@ -100,6 +107,8 @@ export class TechniqueGuide {
     this.prev = this.el.querySelector('.prev')!;
     this.next = this.el.querySelector('.next')!;
     this.more = this.el.querySelector('.more')!;
+    this.undoBtn = this.el.querySelector('.undo')!;
+    this.undoBtn.onclick = () => hooks.onUndo();
     this.prev.onclick = () => hooks.onStep(-1);
     this.next.onclick = () => hooks.onStep(1);
     this.more.querySelectorAll<HTMLButtonElement>('.outline-width button').forEach((b) => (b.onclick = () => hooks.onOutlineWidth(+b.dataset.w! as 1 | 2)));
@@ -136,6 +145,11 @@ export class TechniqueGuide {
     this.drawn = new WeakSet();
   }
 
+  /** Where the leader line ends: the label of the place being asked about. */
+  get labelEl(): HTMLElement {
+    return this.where;
+  }
+
   update(v: GuideView): void {
     const t = v.target;
     const kind = t?.kind ?? null;
@@ -151,13 +165,16 @@ export class TechniqueGuide {
     } else {
       this.q.innerHTML = 'At this boundary: <span lang="zh">留缝</span> slit, or <span lang="zh">搭梭</span> dasuo?';
     }
-    this.sample.hidden = t?.kind !== 'boundary';
+    this.sample.hidden = !t;
+    this.sample.textContent = t?.kind === 'boundary'
+      ? 'Sample swatch: two colours, one straight boundary, woven by the same rules. Your own cloth shows the real result.'
+      : 'Sample cloud, woven by the same rules. Your own cloth shows the real result.';
     if (t) {
       const pal = v.palette;
       const chip = (c: number) => `<i class="chip" style="background:rgb(${pal[c * 3]},${pal[c * 3 + 1]},${pal[c * 3 + 2]})"></i>`;
       this.where.innerHTML = t.kind === 'region'
-        ? `${chip(v.colors[1])} the highlighted part`
-        : `${chip(v.colors[0])}${chip(v.colors[1])} the highlighted boundary`;
+        ? `This block ${chip(v.colors[1])}`
+        : `This boundary ${chip(v.colors[0])}${chip(v.colors[1])}`;
     }
     const cur = v.current;
     for (const [key, b] of this.cards) {
@@ -191,6 +208,7 @@ export class TechniqueGuide {
     this.count.textContent = v.index >= 0 && v.total ? `${v.index + 1} / ${v.total}` : '';
     this.prev.disabled = v.index <= 0;
     this.next.disabled = v.index < 0 ? v.total === 0 : v.index >= v.total - 1;
+    this.undoBtn.disabled = !v.canUndo;
 
     // 细调: only what the current choice has.
     const show = (sel: string, on: boolean) => ((this.more.querySelector(sel) as HTMLElement).style.display = on ? '' : 'none');

@@ -564,3 +564,109 @@ body[data-stage='weave'] #vtitle .term { color: #dcd8cf; }
   #finish .ft h2 { font-size: 22px; }
 }
 body[data-stage='weave'] #stillhere .en { color: #dcd8cf; }
+
+/* ===================== ② cloth + leader line + choices ===================== */
+/* Wide screens: the cloth fills the left ~65%, the choices are a right column
+   (35%, GUIDE_COLUMN in main.ts), set off by one fine rule like a page margin. */
+@media (min-width: 760px) {
+  #guide {
+    left: auto; right: 0; top: 0; bottom: 0; transform: none; width: 35vw;
+    padding: 156px 40px 84px 32px; overflow-y: auto; scrollbar-width: thin;
+    text-align: left; border-left: 1px solid rgba(43, 44, 49, 0.12);
+  }
+  #guide header { margin-bottom: 18px; }
+  #guide .where { display: flex; align-items: center; gap: 6px; margin: 0; font: 14px var(--serif-en); letter-spacing: 0.04em; color: var(--ink); }
+  #guide h2 { margin: 6px 0 0; font-size: 24px; line-height: 1.3; }
+  #guide .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; justify-content: stretch; }
+  #guide .gcard, #guide .cards[data-n='2'] .gcard { flex: none; width: auto; }
+  #guide .cards[data-n='6'] { grid-template-columns: repeat(3, 1fr); gap: 10px; } /* boundary: two rows of three, all on one screen */
+  #guide .cards[data-n='6'] .gcard .cap .gloss { font-size: 11px; }
+  #guide .gcard canvas, #guide .cards[data-n='2'] .gcard canvas { height: auto; }
+  #guide .sample { text-align: left; margin-top: 10px; }
+  #guide .note { text-align: left; margin-top: 8px; }
+  #guide .nav { justify-content: flex-start; gap: 18px; margin-top: 6px; }
+  #guide .nav .undo { margin-left: auto; }
+  #guide .more { position: static; margin-top: 14px; }
+  #guide .more summary { text-align: left; }
+  #guide .more[open] { width: auto; }
+  body[data-stage='tech'] #stepnav { left: 32.5vw; }
+}
+
+#guide-lines { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 1; transition: opacity 700ms ease; }
+#guide-lines.moving { opacity: 0; transition-duration: 380ms; }
+#guide-lines.off { display: none; }
+#guide-lines.empty .leader, #guide-lines.empty .mag { visibility: hidden; }
+#guide-lines .leader { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#guide-lines .leader path { fill: none; stroke: rgba(43, 44, 49, 0.55); stroke-width: 1; }
+#guide-lines .leader .ring { fill: none; stroke: var(--madder); stroke-width: 1.4; }
+#guide-lines .leader .tip { fill: rgba(43, 44, 49, 0.75); }
+#guide-lines .mag { position: absolute; left: 0; top: 0; width: 176px; height: 176px; background: #ebe8e1; box-shadow: 0 0 0 1px rgba(43, 44, 49, 0.35), 0 10px 26px rgba(0, 0, 0, 0.12); }
+#guide-lines .mag canvas { display: block; width: 100%; height: 100%; }
+#guide-lines .dots { position: absolute; inset: 0; }
+#guide-lines .dot { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; padding: 0; border-radius: 50%; background: rgba(250, 247, 240, 0.95); border: 1px solid rgba(43, 44, 49, 0.6); cursor: pointer; pointer-events: auto; transition: box-shadow 200ms ease; }
+#guide-lines .dot:hover { box-shadow: 0 0 0 4px rgba(162, 74, 58, 0.22); }
+#guide-lines .dot:focus-visible { outline: 2px solid var(--madder); outline-offset: 2px; }
+body.idle #guide-lines, body.fading #guide-lines { opacity: 0 !important; pointer-events: none; }
+body.idle #guide-lines .dot, body.fading #guide-lines .dot { pointer-events: none; }
+body.still-here #guide-lines { opacity: 0.18; transition-duration: 2s; }
+@media (prefers-reduced-motion: reduce) { #guide-lines, #guide-lines.moving { transition-duration: 150ms; } }
+
+/* ===================== ③ panel: an album leaf ===================== */
+/* Quiet like a page: no boxes, no button fills. 通经断纬 stands as the spine;
+   three groups under small headings, set apart by fine rules (界栏); each
+   option a line of text, the chosen one marked by a small vermilion dot,
+   a fine underline on hover. Ink and pale ink on very pale moon-white;
+   vermilion only for the marks. No patterns: the feeling comes from space,
+   rules, the vertical title, the dot and the type. */
+body[data-stage='weave'] #left {
+  --ink: #26252a; --dim: #77736b; --faint: #aaa59b; --zhu: #b4432e;
+  width: 322px; padding: 28px 28px 26px 18px; border-radius: 2px;
+  background: rgba(237, 233, 224, 0.93); box-shadow: 0 6px 22px rgba(0, 0, 0, 0.14); /* a page, not a floating card */
+}
+.panel.weave:not([hidden]) { display: flex; gap: 18px; align-items: flex-start; font-family: var(--serif-en); color: var(--ink); }
+.panel.weave .spine { writing-mode: vertical-rl; display: flex; align-items: center; gap: 12px; padding: 2px 14px 0 0; border-right: 1px solid rgba(38, 37, 42, 0.14); align-self: stretch; }
+.panel.weave .spine .zh { font: 400 19px 'Noto Serif SC', var(--serif); letter-spacing: 0.4em; color: var(--ink); }
+.panel.weave .spine .pinyin { font: italic 13px var(--serif-en); letter-spacing: 0.06em; color: var(--dim); }
+.panel.weave .leaf { flex: 1; min-width: 0; }
+.panel.weave .gloss { margin: 0 0 18px; font: italic 12.5px/1.55 var(--serif-en); color: var(--dim); }
+.panel.weave .grp + .grp { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(38, 37, 42, 0.14); }
+.panel.weave h3 { margin: 0 0 6px; font: 400 11px var(--serif-en); letter-spacing: 0.2em; text-transform: uppercase; color: var(--faint); }
+.panel.weave .opt, .panel.weave .pair { display: flex; align-items: baseline; margin: 0; }
+body[data-stage='weave'] .panel.weave button {
+  position: relative; padding: 3px 0 3px 14px; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  font: 15px/1.65 var(--serif-en); color: var(--ink); cursor: pointer; text-align: left; flex: none; width: auto;
+  text-decoration: underline transparent; text-decoration-thickness: 1px; text-underline-offset: 4px; transition: text-decoration-color 200ms ease, color 200ms ease;
+}
+body[data-stage='weave'] .panel.weave button::before {
+  content: ''; position: absolute; left: 2px; top: 50%; width: 5px; height: 5px; margin-top: -2px; border-radius: 50%;
+  background: var(--zhu); opacity: 0; transition: opacity 300ms ease;
+}
+body[data-stage='weave'] .panel.weave button.on { background: none; color: var(--ink); }
+body[data-stage='weave'] .panel.weave button.on::before { opacity: 1; }
+body[data-stage='weave'] .panel.weave button:hover:not(:disabled) { text-decoration-color: rgba(38, 37, 42, 0.5); border: 0; }
+body[data-stage='weave'] .panel.weave button:focus-visible { outline: 1px solid var(--zhu); outline-offset: 2px; }
+body[data-stage='weave'] .panel.weave button:disabled { color: var(--faint); opacity: 1; cursor: default; }
+.panel.weave .pair .bar { align-self: center; width: 1px; height: 0.95em; margin: 0 4px 0 14px; background: rgba(38, 37, 42, 0.3); }
+.panel.weave .mode-note { margin: 0 0 4px 14px; max-height: 0; overflow: hidden; opacity: 0; visibility: hidden; font: italic 12px/1.5 var(--serif-en); color: var(--dim); transition: opacity 700ms ease, max-height 700ms ease, visibility 0s linear 700ms; }
+.panel.weave .mode-note.shown { max-height: 3em; opacity: 1; visibility: visible; transition-delay: 0s; }
+.panel.weave .line { display: flex; align-items: center; gap: 12px; margin: 8px 0 0 14px; }
+.panel.weave .line .lbl { margin: 0; width: 52px; flex: none; font: 12.5px var(--serif-en); color: var(--dim); }
+.panel.weave .line output { font: 10px var(--mono); color: var(--dim); }
+.panel.weave .aside { margin-left: 10px; font: italic 12px var(--serif-en); color: var(--faint); }
+body[data-stage='weave'] .panel.weave .size button { font-size: 12.5px; color: var(--dim); }
+body[data-stage='weave'] .panel.weave .size button.on { color: var(--ink); }
+.panel.weave .size { margin-top: 6px; }
+.panel.weave .caption, .panel.weave .regionbars { margin-left: 14px; color: var(--ink); }
+/* The speed and progress sliders: one fine line and a small round thumb. */
+.panel.weave input.thin { -webkit-appearance: none; appearance: none; flex: 1; height: 16px; margin: 0; background: transparent; cursor: pointer; }
+.panel.weave input.thin::-webkit-slider-runnable-track { height: 1px; background: rgba(38, 37, 42, 0.42); }
+.panel.weave input.thin::-webkit-slider-thumb { -webkit-appearance: none; width: 9px; height: 9px; margin-top: -4px; border: 0; border-radius: 50%; background: var(--ink); }
+.panel.weave input.thin::-moz-range-track { height: 1px; background: rgba(38, 37, 42, 0.42); }
+.panel.weave input.thin::-moz-range-thumb { width: 9px; height: 9px; border: 0; border-radius: 50%; background: var(--ink); }
+.panel.weave input.thin:focus-visible { outline: none; }
+.panel.weave input.thin:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(180, 67, 46, 0.3); }
+.panel.weave input.thin:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px rgba(180, 67, 46, 0.3); }
+@media (max-width: 759px) {
+  body[data-stage='weave'] #left { top: auto; left: 0; bottom: 0; border-radius: 0; background: rgba(237, 233, 224, 0.97); padding: 14px 16px; } /* the bottom sheet, under the view bar */
+  .panel.weave .gloss { margin-bottom: 10px; }
+}

@@ -4,7 +4,7 @@ import { demoCloud } from './drawing';
 import { FLAG_SLIT_LEFT, FLAG_SLIT_RIGHT } from './state';
 import { computeRegions } from './regions';
 import {
-  applyChoice, BOUNDARY_CHOICES, choicePreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, SWATCH, type ChoiceKey,
+  applyChoice, BOUNDARY_CHOICES, choicePreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, sampleSwatch, SWATCH, targetAnchor, type ChoiceKey,
 } from './guide';
 
 import { JOIN_INTERVAL_DEFAULT } from './craft-constants';
@@ -114,5 +114,35 @@ describe('② guide: choices and targets', () => {
   it('a one-colour drawing has nothing to ask', () => {
     const one = computeRegions(new Uint8Array(20 * 10), 20, 10);
     expect(guideTargets(one)).toEqual([]);
+  });
+});
+
+describe('② guide: where the leader line starts', () => {
+  it('a boundary anchors on its straight vertical run, a region inside itself', () => {
+    const d = sampleSwatch();
+    const r = computeRegions(d.cells, d.warps, d.rows);
+    const b = targetAnchor(r, d.warps, d.rows, { kind: 'boundary', id: 0 })!;
+    expect(b[0]).toBe(SWATCH.warps / 2); // the gap between the two halves
+    expect(b[1]).toBe(SWATCH.rows / 2); // halfway up the run
+    const cloud = demoCloud(240, 150);
+    const cr = computeRegions(cloud.cells, cloud.warps, cloud.rows);
+    for (const t of guideTargets(cr)) {
+      const a = targetAnchor(cr, cloud.warps, cloud.rows, t, cloud.cellAspect)!;
+      expect(a).not.toBeNull();
+      if (t.kind === 'region') expect(cr.regionId[Math.floor(a[1]) * cloud.warps + Math.floor(a[0])]).toBe(t.id); // a ring anchors on itself, not its hole
+    }
+  });
+  it('a region with a hole anchors well inside itself, not on the rim', () => {
+    // A 30×30 block of colour 1 with a 10×10 hole of colour 2 in its middle, on ground 0.
+    const W = 40, H = 40, cells = new Uint8Array(W * H);
+    for (let r = 5; r < 35; r++) for (let w = 5; w < 35; w++) cells[r * W + w] = r >= 15 && r < 25 && w >= 15 && w < 25 ? 2 : 1;
+    const rg = computeRegions(cells, W, H);
+    const id = rg.regionId[6 * W + 6];
+    const [x, y] = targetAnchor(rg, W, H, { kind: 'region', id })!;
+    expect(rg.regionId[Math.floor(y) * W + Math.floor(x)]).toBe(id);
+    // At least 3 cells from the hole and from the outer edge (the band is 10 wide).
+    const toHole = Math.hypot(Math.max(15 - x, 0, x - 25), Math.max(15 - y, 0, y - 25));
+    const toOuter = Math.min(x - 5, 35 - x, y - 5, 35 - y);
+    expect(Math.min(toHole, toOuter)).toBeGreaterThanOrEqual(3);
   });
 });
