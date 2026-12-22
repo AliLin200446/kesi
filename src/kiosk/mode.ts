@@ -7,7 +7,7 @@
 const q = new URLSearchParams(location.search);
 /** Inside kiosk/KESI.html, which restarts this page even when it hangs. It names the frame: a page written into a frame has no address of its own. */
 export const IN_SHELL = window.name === 'kesi-shell' && window.parent !== window;
-export const KIOSK = IN_SHELL || (q.get('kiosk') === '1' && q.get('tour') !== '1');
+export const KIOSK = IN_SHELL || (q.get('kiosk') === '1' && !/^(1|long)$/.test(q.get('tour') ?? ''));
 
 if (KIOSK) {
   document.documentElement.classList.add('kiosk');

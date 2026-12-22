@@ -4,7 +4,7 @@
  * buildFromDrawing (weave/assemble.ts); the UI only edits those two.
  */
 // First: in ?tour=1 its listeners must run before any other (tour/guard.ts).
-import { releaseTour, TOUR } from './tour/guard';
+import { releaseTour, TOUR, TOUR_LONG } from './tour/guard';
 import GUI from 'lil-gui';
 import type { Assignments, Drawing, Regions } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
@@ -1955,12 +1955,16 @@ fThread.addColor(warpHex, 'warp').name('Warp colour').onChange((v: string) => {
 for (const f of [fEdge, fTech, fCanvas, fView, fTails, fSched, fLight, fThread]) f.close();
 
 // ---- Boot ----
+/** The page has no size at the moment (its frame is not laid out yet): measure again every frame until it has. */
+let unsized = false;
 function resize(): void {
   queueMicrotask(() => updateBrushCursor()); // the brush circle follows the new scale
   if (exporting) return;
   const dpr = window.devicePixelRatio || 1;
   const w = Math.round(canvas.clientWidth * dpr);
   const h = Math.round(canvas.clientHeight * dpr);
+  unsized = w === 0 || h === 0;
+  if (unsized) return; // a canvas of 0 would stop the frame loop (the magnifier cannot copy it)
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -2185,7 +2189,8 @@ else document.body.classList.remove('idle'); // index.html starts idle, so no pa
 /** While the tour holds it, the end of the weave does not open the finished screen. */
 let tourHold = false;
 if (TOUR) {
-  const start = () => void import('./tour/tour').then((m) => m.runTour({
+  const script = () => (TOUR_LONG ? import('./tour/long').then((m) => m.runLongTour) : import('./tour/tour').then((m) => m.runTour));
+  const start = () => void script().then((run) => run({
     cellToCss,
     drawing: () => ({ warps: drawing.warps, rows: drawing.rows, cells: drawing.cells, palette: drawing.palette }),
     holdFinish: (on) => (tourHold = on),
@@ -2194,6 +2199,47 @@ if (TOUR) {
       toggles.backlit = false;
       syncWeave();
       showFinish();
+    },
+    showCloth: () => {
+      endDirected();
+      weaving.k = null;
+      weaving.playing = false;
+      loomMove = null;
+      loomUi.view = 'off';
+      loomUi.m = 1;
+      applyProgress(true);
+      Object.assign(orbit, fitOrbitNow());
+      syncWeave();
+      syncSteps();
+      dirty = true;
+    },
+    closeUp: (w, r, rows) => {
+      const o = fitOrbit(surface(), canvas.width, canvas.height, 0, 0, 0, 0);
+      const k = rows / drawing.rows;
+      Object.assign(orbit, o, { dist: o.dist * k, tx: o.tx + w - drawing.warps / 2, ty: o.ty + (r - drawing.rows / 2) * drawing.cellAspect });
+      toggles.backlit = true;
+      silk.backlight = 1;
+      syncWeave();
+      dirty = true;
+    },
+    reweave: (key) => {
+      if (!selection) return;
+      applyChoice(assignments, regions, drawing.palette, selection, key, choiceParams());
+      rebuild(false);
+      applyProgress(true);
+    },
+    cut: (to) => {
+      toggles.backlit = false;
+      silk.backlight = 0;
+      setStage(to);
+    },
+    rewind: () => enterIdle(true),
+    woven: () => !weaving.playing,
+    clothKey: () => {
+      let h = 0x811c9dc5;
+      const add = (x: number) => (h = Math.imul(h ^ x, 0x01000193));
+      if (build) for (const a of [build.state.color, build.slit, build.join]) for (let i = 0; i < a.length; i++) add(a[i]);
+      return h >>> 0;
     },
     swing: (yaw, ms) => new Promise<void>((done) => {
       // Starts once a move on or off the loom has ended (the move sets the camera every frame).
@@ -2308,7 +2354,8 @@ function frame(now: number): void {
     requestAnimationFrame(frame);
     return;
   }
-  if (dirty) {
+  if (unsized) resize();
+  if (dirty && !unsized) {
     if (stage === 'weave') {
       const lf = loomUi.m < 1 ? loomFrameNow() : null;
       renderer.render(cam, view, silk, { orbit, surface: surface(), stepK: currentStepK(), showTails: tailOpts.show, loom: loomViewFor(orbit, silk, lf) });

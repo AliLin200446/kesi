@@ -16,6 +16,8 @@ Vite + TypeScript + raw WebGL2 / GLSL ES 3.00, lil-gui. No backend.
 
 **Recording the 30 s tour:** in Chrome, open https://kesi.alilinlab.com/?tour=1 in a window whose page area is exactly 1920×1080 (DevTools device toolbar set to 1920×1080, or full screen on a 1080p display), start recording, then reload; it plays by itself (about 30 s after the first screen appears) and stops on the finished screen. Keep the real mouse outside the page while it plays; mouse and keys do nothing until you reload without `?tour=1`.
 
+**The long tour, `?tour=long` (`src/tour/long.ts`):** the whole piece in 166 s with English captions, for the submission video. Behind a dark cover (about 4 s, cut it) it weaves the cloth quickly, shows it finished, held to the light and with its record, then goes back to the first screen and makes the same cloth in real time: draw, choose, one edge woven three ways (slit, 长短戗, 搭梭) held to the light, weave, turn over, record. It ends by logging whether the cloth is the one shown first. No name or address on screen. Same recording rules as above.
+
 ## Layout
 
 | folder | role |

@@ -1052,3 +1052,58 @@ Anonymity: no author trace found in `dist/` or `dist-kiosk/`. The video's tags a
 - Found after the review, by running all scenarios at once: after a hang the new frame was often put into the same hung process and never answered. The shell now writes the piece into the frame (`srcdoc`) and waits 3 s; the launchers also ask Chrome for one process per document. Before: 12 of 12 failed under load; after: all recovered, also two hangs in a row.
 - Nits left: after the recording a piece that always hangs is tried again every 5 minutes; nothing recovers the shell page if its own process dies; saved videos pile up on the stand's disk (KIOSK.md §6, Ali decides).
 - Not verified: headed Chrome in `--kiosk` on a real stand, a second computer, Windows, a real touch screen, a full day, the 4-hour refresh and the 5-minute retry (read only).
+
+## REVIEW (submission phase C) — reviewer subagent, 2026-12-22
+
+Scope: the uncommitted tree on v2-integration (README, SPEC, kesi-reference, kiosk/mode, main.ts, tour/*, style.css, craft-constants, guide.ts, findings.test.ts, submission-shots.mjs, docs/submission/). Read the diff and the code around it; looked at all seven jpgs; ran `tsc` and `vitest`. No build, browser or kiosk test (running elsewhere at the time).
+
+Checklist
+1. 越界: pass, with should 6 (kesi-reference.md needs the user's yes). No new dependency, nothing new for visitors except the changed 搭梭 note.
+2. 契约一致性: n.a. No contract type or layout changed.
+3. 边界情况: a small script on the sample cloud, counting rows woven as a single segment: 56 of 150 (must 1). A failed tour step, a weave that is not finished in time, and `?kiosk=1&tour=long`: by reading.
+4. 禁止伪造: pass. The three ways are real rebuilds (`applyChoice` + `rebuild`) seen from one camera; `showCloth` shows the real build. `reweave('slit')` then 搭梭 in ② leaves the choices as the first pass made them.
+5. 常量出处: pass for the constants. Copy: must 1, should 2–4.
+6. 测试与构建: `tsc --noEmit` clean; 19 files / 195 tests pass. Build not run.
+
+**must**
+1. ABSTRACT.md (first paragraph "No thread of colour crosses the whole cloth"; 50-word summary "no weft crosses the whole cloth"), long.ts `opening()` first caption, VIDEO-SHOTLIST 0:00: not true of the work itself. In the sample cloud 56 of 150 rows are one ground-coloured segment from edge to edge, visible in every picture and in 1-loom.jpg, where that sentence also stands on the first screen. The rule is that a weft turns back where its colour ends. Fix: "each weft turns back where its colour ends" or "no weft has to cross the whole cloth"; the same sentence in index.html; retake 1-loom.jpg afterwards.
+2. images/4-weaving.jpg: interface text is left in the picture, half faded: "Each block waits only for the cloth beneath it." at about x 215–600, y 760 of 3840×2160. Cause not traced; the `bare()` rule in submission-shots.mjs did not hide it fully at that moment. Fix: use another of the nine frames, or hide the notes as well and wait for their fade; look at the frame at full size.
+
+**should**
+1. images/3-choose.jpg and the ② part of long.ts: the 凤尾戗 card is in view, while SOURCES.md says the submission's pictures and video do not use it. Fix: correct the rule before taking them, or say "not chosen, but its card is visible".
+2. ABSTRACT.md, third finding ("produce the same cloth", "The finished object does not show which was chosen"), and long.ts "any order the rules allow gives this same cloth": in the code this holds by construction. `buildFromDrawing` fixes colours, slits and joins before `buildSchedule` runs, and shuttle runs and tails come from the segments, not the order. The test shows that both orders cover every cell, not that woven cloth would be the same. Fix: "in our model".
+3. long.ts, join caption: "the two wefts are tied across". Nothing is tied: each weft wraps a warp on the other side (SOURCES.md, and the new wording in guide.ts). Fix: "at intervals each weft wraps a warp across the edge".
+4. long.ts back caption and ABSTRACT "two loose ends for every shuttle": SOURCES.md says there is no literature for thread ends, and one shuttle per run is our own count. The abstract's "we mark those as unverified" covers constants only. Fix: "in our rules", or name thread ends among the unverified points.
+5. VIDEO-SHOTLIST.md, 30 s version: the comparison is given as 1:10–1:26. From the waits in long.ts the slit shot runs about 1:06–1:10.5, 长短戗 to about 1:15.5, 搭梭 to about 1:20.5; after that it is ② again. The cut would lose the slit shot. Fix: 1:06–1:20, and check against a recording.
+6. docs/kesi-reference.md: changed (§4, §6, new §11). AGENTS.md asks for the user's agreement first; none is recorded in the repository. Ask, or record it.
+7. long.ts `weave()`: if the weave has not ended after the 10 s wait, the tour goes on with unfinished cloth and still logs "done"; `clothKey` does not notice, because it reads the build, not the progress. Fix: log it, and add it to the shot list's console check.
+8. images/: seven files, but SPEC §0.1 allows one representative image plus at most five for review. The two covers are alternatives; say in the docs which one is submitted.
+9. EXHIBITION.md: the light box is 60 × 90 cm and shows "the exported 4K image", but the export is 3840×2160 (16:9). It does not fit 2:3 in either direction without a crop or borders. Fix: change the size, or plan a separate image.
+
+**nit**
+1. VIDEO-SHOTLIST.md leaves out two captions that are in long.ts: "2 · Choose how each part is woven…" (about 0:41, before 掼) and "Off the loom." (2:08). The fill caption comes at about 0:32, not 0:34; 掼 is clicked at about 0:46.
+2. submission-shots.mjs: the output names differ from images/, and 5-back-and-slits.jpg is two shots side by side; the header mentions only the conversion to JPEG. Note the selection and the joining.
+3. The pictures leave the stalk's edges open, while the video joins one, so the record card's numbers differ (504 slits in cover-b). Do not present them as one cloth.
+4. EXHIBITION.md: "约 90 秒到 3 分钟" for one visit has no source; mark it as an estimate like the installation times.
+5. ABSTRACT, SHOTLIST, SOURCES and EXHIBITION address the user by first name, and SHOTLIST names the public site. Fine as working notes; remove before any of them is sent.
+
+Checked and in order: 47%, 912 / 1,953, 1 → 22 slits, 45 / 382, 221 → 265 and 57 → 140 / 136 (the last pair only against SPEC §6.8, it has no test); recovery times and file sizes in EXHIBITION against KIOSK.md; its installation times add up (3 h 15); build-up and take-down dates against SPEC §0.1; no invented prices. Abstract 493 words by `wc`, summary 49, five keywords. All eight techniques are in SOURCES with gaps listed. MARKS match the shot list apart from the points above. No browser frame, watermark, address or author name in the seven pictures; the only readable tag found is the encoder's (`strings`, first lines). The tour scripts load by dynamic import only with `?tour=1` or `?tour=long`; the new hooks exist only inside `if (TOUR)`; `?tour=1` keeps its script; `rewind` resets drawing, choices, view and light through `resetVisitor`; a failed step gives the page back.
+
+**Not verified**: the long tour on screen, its look and its real timing (times above are added up from the waits); the split of the tour code in the built files; the literature behind SOURCES.md (not opened) and the call page; the pictures against the site they were taken from; `?tour=1` replayed; any real touch screen or exhibition equipment.
+
+**Blockers**: must 1 and must 2.
+
+## DONE · submission phase C (2026-12-22, Claude)
+
+What changed after the review:
+- must 1: the sentence is gone from the first screen, the abstract, the summary, the tour and the shot list; it now says that each weft turns back where its colour ends. `1-loom.jpg` was retaken without the words (the submission site still shows the old text).
+- must 2: the frame had been taken before the `bare()` rule was corrected; retaken.
+- should 1: SOURCES.md now says the 凤尾戗 card is visible but not used in the cloth. 2, 3, 4: "in our model" / "in this model" added; the join caption says the weft wraps a warp. 5 and nit 1: every time in the shot list is now measured from a run. 6: `kesi-reference.md` is back as it was; the corrections wait for the user's yes, and the constants' comments cite the literature directly. 7: an unfinished weave now stops the tour with an error. 8 and nits 2, 3: images/README.md. 9: light box 90 × 51 cm. nits 4, 5: done.
+
+Found while testing: **a page without a size stopped the frame loop.** If the page was measured while its frame had no height, the canvas became 0 high, the magnifier of ② threw, and no further frame was drawn. It made one kiosk test run fail (6 of 23) and could have happened on a stand (the watchdog would have restarted it). `resize()` now ignores a size of 0 and the frame loop measures again until there is one. Reproduced by script before the change, gone after it.
+
+Also: SPEC §6.8 corrected (57 → 228 was 戗 and 勾 together); `src/weave/findings.test.ts` pins the numbers the submission quotes; `?tour=long` (README).
+
+Checks: see the commit; `?tour=long` 166.03 s, "the cloth is the one shown first".
+
+Open: the 凤尾戗 rule against the literature; drawing the join from both sides (the cloth draws the left weft only); `kesi-reference.md` corrections; the phase B list of what needs real hardware.

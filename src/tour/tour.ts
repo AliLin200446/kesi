@@ -17,6 +17,8 @@
  *   27–30 s  the finished screen and the record card; the address in the corner
  */
 
+import type { ChoiceKey } from '../weave/guide';
+
 export interface TourHooks {
   /** Cell units (warp, row; row 0 at the bottom) to css px, in ① and ②. */
   cellToCss(w: number, r: number): [number, number];
@@ -26,17 +28,32 @@ export interface TourHooks {
   showFinish(): void;
   /** Turn the camera off the loom by `yaw` radians over `ms` (an orbit, as a visitor would drag it). */
   swing(yaw: number, ms: number): Promise<void>;
+  // ---- the long tour (long.ts) ----
+  /** ③ with the cloth finished and off the loom at once, front lit. */
+  showCloth(): void;
+  /** The finished cloth held to the light, `rows` rows of it filling the height, centred on a cell. */
+  closeUp(w: number, r: number, rows: number): void;
+  /** Weave the boundary chosen in ② another way, on the cloth as it is shown now. */
+  reweave(key: ChoiceKey): void;
+  /** Another stage at once, without the usual fade (the tour covers the change). */
+  cut(to: 'tech' | 'weave'): void;
+  /** Back to the first screen, everything reset, the loom weaving the sample. */
+  rewind(): void;
+  /** ③ has woven its last pass. */
+  woven(): boolean;
+  /** What the cloth is, as a number: colours, slits and joins of every cell. */
+  clothKey(): number;
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
-const $ = <T extends Element = HTMLElement>(sel: string) => {
+export const $ = <T extends Element = HTMLElement>(sel: string) => {
   const el = document.querySelector<T>(sel);
   if (!el) throw new Error(`tour: ${sel} not found`);
   return el;
 };
 /** Wait (up to 2 s) for an element that a stage change is still putting on screen. */
-async function find<T extends Element = HTMLElement>(sel: string): Promise<T> {
+export async function find<T extends Element = HTMLElement>(sel: string): Promise<T> {
   for (let i = 0; i < 40; i++) {
     const el = document.querySelector<T>(sel);
     if (el && (!(el instanceof HTMLElement) || el.offsetParent !== null || getComputedStyle(el).position === 'fixed')) return el;
@@ -50,7 +67,7 @@ const centre = (el: Element): [number, number] => {
 };
 
 /** The drawn cursor, and the events it sends to whatever is under it. */
-class Cursor {
+export class Cursor {
   readonly el: HTMLElement;
   x = 0;
   y = 0;
@@ -201,7 +218,7 @@ class Cursor {
 }
 
 /** The palette index nearest an RGB colour (of those in the drawing, if `cells` is given). */
-function nearest(pal: Uint8Array, rgb: [number, number, number], cells?: Uint8Array): number {
+export function nearest(pal: Uint8Array, rgb: [number, number, number], cells?: Uint8Array): number {
   const used = cells ? new Set(cells) : null;
   let best = 0, bd = Infinity;
   for (let i = 0; i < pal.length / 3; i++) {
@@ -213,7 +230,7 @@ function nearest(pal: Uint8Array, rgb: [number, number, number], cells?: Uint8Ar
 }
 
 /** The centre of the cell of colour `c` nearest the middle of that colour's extent. */
-function cellOf(d: ReturnType<TourHooks['drawing']>, c: number): [number, number] {
+export function cellOf(d: ReturnType<TourHooks['drawing']>, c: number): [number, number] {
   let w0 = Infinity, r0 = Infinity, w1 = -1, r1 = -1;
   for (let r = 0; r < d.rows; r++)
     for (let w = 0; w < d.warps; w++)

@@ -14,8 +14,11 @@
  * densities well above warp densities (weft packed tightly enough to hide
  * the warp), which would point to a value ABOVE 1 if one design row is one
  * pick, or near 1 if one design row is one shuttle round trip (two picks).
- * Kept at the brief's value until checked against a cited source; it is a
- * live GUI parameter ("纬粗比").
+ * One measured piece, a Qing hanging panel (Chen Yang, 故宫学刊 2014,
+ * dpm.org.cn): warp 22/cm and weft 46/cm on average. At two
+ * picks per row that gives about 1.05, so cells here are taller than in that
+ * piece. Kept at the brief's value (it sets the proportions of every
+ * picture); it is a live GUI parameter ("纬粗比").
  */
 export const ROW_RATIO_DEFAULT = 0.62;
 
@@ -43,8 +46,9 @@ export const SLIT_MIN_RUN_DEFAULT = 1;
 /**
  * Warp density of fine kesi, warps per centimetre. Used only for
  * physical-size and "real speed" read-outs.
- * TODO: verify source. Commonly quoted ranges for fine pieces are on the
- * order of 15–30 warps/cm.
+ * Sources: one Qing panel averages 22/cm (Chen Yang, 故宫学刊 2014), the
+ * Dingling dragon robe has 20/cm (Chen Juanjuan, 缂丝; both on dpm.org.cn). 24 is a little finer than both.
+ * TODO: verify against more pieces.
  */
 export const WARPS_PER_CM = 24;
 
@@ -88,7 +92,9 @@ export const SLIT_WIDTH_DEFAULT = 0.22;
 /**
  * Joining (搭梭) defaults: rows between joins along a slit, and the slit
  * length above which threshold mode joins.
- * TODO: verify against weavers' practice; placeholders.
+ * One measured piece has a join every 6–8 passes (Chen Yang 2014);
+ * 6 rows are 12 passes, so joins here are sparser. The length is a
+ * placeholder. TODO: verify against weavers' practice.
  */
 export const JOIN_INTERVAL_DEFAULT = 6;
 export const MAX_SLIT_LENGTH_DEFAULT = 12;

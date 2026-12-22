@@ -691,6 +691,19 @@ html.tour, html.tour * { cursor: none !important; }
   animation: tour-ripple 800ms ease-out forwards;
 }
 @keyframes tour-ripple { from { opacity: 0.9; scale: 0.4; } to { opacity: 0; scale: 1.5; } }
+/* ?tour=long: one line of words under the picture, and the cloth that covers the preparation. */
+#tour-caption {
+  position: fixed; left: 50%; bottom: 34px; z-index: 98; pointer-events: none; translate: -50% 0; box-sizing: border-box;
+  width: max-content; max-width: 88vw; padding: 11px 26px 13px; border-radius: 3px; text-align: center;
+  background: rgba(20, 20, 23, 0.84); color: #f3eee3; font: 500 27px/1.32 var(--serif-en); letter-spacing: 0.01em;
+  opacity: 0; transition: opacity 350ms ease;
+}
+#tour-caption.on { opacity: 1; }
+#tour-caption [lang='zh'] { font-size: 0.86em; }
+body.tour-clean :is(#left, #stats, #stages, #stepnav, #viewbar, #vtitle, #title, #tool-hint) { opacity: 0 !important; }
+#tour-cover { position: fixed; inset: 0; z-index: 97; pointer-events: none; background: #101012; transition: opacity 900ms ease; }
+#tour-cover.fast { transition-duration: 280ms; }
+#tour-cover.off { opacity: 0; }
 #tour-url {
   position: fixed; right: 36px; bottom: 28px; z-index: 50; pointer-events: none;
   font: italic 18px var(--serif-en); letter-spacing: 0.04em; color: #d9d4c9; opacity: 0; transition: opacity 900ms ease;

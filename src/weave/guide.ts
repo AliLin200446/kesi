@@ -38,7 +38,7 @@ export const REGION_CHOICES: ChoiceDef[] = [
 ];
 export const BOUNDARY_CHOICES: ChoiceDef[] = [
   { key: 'slit', zh: '留缝', roman: 'slit', gloss: 'left open', note: 'Both colours turn back on neighbouring warps; a slit stays open between them.' },
-  { key: 'join', zh: '搭梭', roman: 'dasuo', gloss: 'join', note: 'Every few rows both colours wrap one shared warp, closing the slit.' },
+  { key: 'join', zh: '搭梭', roman: 'dasuo', gloss: 'join', note: 'Every few rows the weft wraps a warp across the boundary, closing the slit there.' },
   { key: 'outline', zh: '勾', roman: 'gōu', gloss: 'outline', note: 'A dark line woven along the boundary.' },
   { key: 'changduan', zh: '长短戗', roman: 'changduan qiang', gloss: 'long and short teeth', note: 'Long and short teeth of each colour reach into the other.' },
   { key: 'mushu', zh: '木梳戗', roman: 'mushu qiang', gloss: 'comb teeth', note: 'Even teeth, like a comb.' },
