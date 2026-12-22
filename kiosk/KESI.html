@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>缂丝 kesi</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #14120f; }
+      iframe, video { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+      video { object-fit: contain; }
+      p { position: fixed; left: 0; right: 0; bottom: 3vh; margin: 0; text-align: center; font: 18px Georgia, serif; color: #b9b6ae; }
+    </style>
+  </head>
+  <body>
+    <script src="piece.js"></script>
+    <script>
+      /*
+       * The exhibition shell: writes the piece (piece.js) into a sandboxed
+       * frame. Chrome gives such a frame a process of its own, so this page goes
+       * on running when the piece hangs or crashes, notices that it has gone
+       * quiet, and opens it afresh. After several failures in a row it plays the
+       * recording and tries again later. Needs no server and no network.
+       * The numbers are those of src/kiosk/restart-policy.ts (a test compares them).
+       */
+      const MAX = 3, WINDOW = 180000, RETRY = 300000;
+      const PAUSE = 3000, QUIET = 20000, LOADING = 60000; // no word from the piece for this long: it is gone (its first word is its first picture)
+      let frame = null, heard = 0, started = false, times = [], retry = 0, checked = performance.now();
+      const now = () => performance.now();
+      function open() {
+        clearTimeout(retry);
+        document.body.replaceChildren();
+        frame = document.createElement('iframe');
+        frame.setAttribute('sandbox', 'allow-scripts allow-downloads'); // no allow-same-origin: that would share this page's process
+        frame.name = 'kesi-shell'; // src/kiosk/mode.ts
+        // Written in, not opened from a file: Chrome puts every frame opened from
+        // a file into one process, also a hung one, and then none answers again.
+        frame.srcdoc = KESI_PIECE;
+        frame.onload = () => frame && frame.focus();
+        document.body.append(frame);
+        heard = now();
+        started = false;
+      }
+      function restart(why) {
+        console.warn('restart: ' + why);
+        times = times.filter((t) => now() - t < WINDOW);
+        if (times.length >= MAX) return recording();
+        times.push(now());
+        // Take the old frame away and give its process time to go.
+        frame = null;
+        document.body.replaceChildren();
+        clearTimeout(retry);
+        retry = setTimeout(open, PAUSE);
+      }
+      function recording() {
+        clearTimeout(retry);
+        frame = null;
+        times = [];
+        document.body.innerHTML = '<video autoplay loop muted playsinline><source src="recording.mp4" type="video/mp4"></video><p>缂丝 <i>kesi</i> · A recording of the piece.</p>';
+        retry = setTimeout(open, RETRY);
+      }
+      addEventListener('message', (e) => {
+        if (!frame || e.source !== frame.contentWindow) return;
+        const what = e.data && e.data.kesi;
+        heard = now();
+        if (what === 'beat') started = true;
+        else if (what === 'refresh') open();
+        else if (what === 'restart') restart('asked by the piece');
+        else if (what === 'fallback') recording();
+      });
+      setInterval(() => {
+        const t = now(), gap = t - checked;
+        checked = t;
+        if (!frame) return;
+        if (gap > 4000 || document.hidden) heard = t; // back from sleep
+        else if (t - heard > (started ? QUIET : LOADING)) restart('no sign of life');
+      }, 1000);
+      addEventListener('contextmenu', (e) => e.preventDefault());
+      open();
+    </script>
+  </body>
+</html>

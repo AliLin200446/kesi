@@ -30,6 +30,8 @@ import { renderHover, renderStats, setSourceName, toast } from './ui/hud';
 import { TechniqueGuide } from './ui/technique-guide';
 import { GuideOverlay, type OverlayFrame } from './ui/guide-overlay';
 import { DEBUG } from './ui/debug';
+import { KIOSK } from './kiosk/mode';
+import { beat, refresh } from './kiosk/watch';
 import { applyChoice, BOUNDARY_CHOICES, choicePreview, currentChoice, guanApplies, guideTargets, REGION_CHOICES, targetAnchor, type ChoiceKey, type CloudPreview, type Target } from './weave/guide';
 import { markSelection, pickAt, sameSelection, type Selection } from './interact/pick';
 import { buildFromDrawing, emptyAssignments, remapAssignments, type DrawingBuild } from './weave/assemble';
@@ -941,10 +943,14 @@ const exportHost: ExportHost = {
   },
 };
 
+/** When the export last moved on; on a stand, one that stops moving restarts the piece. */
+let exportMoved = 0;
+const EXPORT_STUCK_MS = 30_000;
 /** Run an export on the finished cloth, covering the screen; restores the weaving state after. */
 async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): Promise<void> {
   if (exporting || !build) return;
   exporting = true; // before any await: a second click must not start another export
+  exportMoved = performance.now();
   if (kind === 'video' && !(await canExportVideo(size))) {
     exporting = false;
     toast('This browser cannot make the video. Please use Chrome.');
@@ -974,6 +980,7 @@ async function runExport(kind: ImageView | 'card' | 'video', size: ExportSize): 
       const t0 = performance.now();
       const blob = await exportVideo(exportHost, size, (f, n) => {
         bar.value = f / n;
+        exportMoved = performance.now();
         label.textContent = `${f} / ${n} frames`;
       }, ac.signal, scene);
       download(blob, scene === 'loom' ? `kesi-loom-weaving-${size}.mp4` : `kesi-orbit-backlight-back-${size}.mp4`);
@@ -1106,8 +1113,16 @@ function endDirected(): void {
 /** 加速到完成: what is left takes PACING.finishSeconds. */
 function rushToEnd(): void {
   const sch = schedule;
+  if (KIOSK && sch && !director.on) {
+    // On a stand the button is always there, also after a hand on the progress or speed.
+    if (weaving.k === null) return showFinish();
+    director.pacing = buildPacing(sch.stepCount, sch.events);
+    director.on = true;
+    speedOut.textContent = 'Auto';
+  }
   if (!director.on || !sch || weaving.k === null || !director.pacing) return;
   if (!weaving.playing) weaving.playing = true;
+  if (director.rush) return; // pressed again: it is already on its way
   director.rush = Math.max((sch.stepCount - weaving.k) / PACING.finishSeconds, rateAt(director.pacing, weaving.k));
   syncViewbar();
 }
@@ -1143,7 +1158,7 @@ function syncViewbar(): void {
   if (view.showSlits) parts.push('Slits marked');
   if (anim.autoRotate) parts.push('Light turning');
   vbStatus.innerHTML = parts.join('<i>·</i>');
-  vbRush.hidden = !(director.on && !director.rush) || finished;
+  vbRush.hidden = finished || (!KIOSK && !(director.on && !director.rush));
 }
 
 // ---- Finish screen (UX step 3) ----
@@ -1195,6 +1210,7 @@ function closeFinish(moveBack = true): void {
 finishEl.querySelectorAll<HTMLButtonElement>('[data-f]').forEach((b) => (b.onclick = async () => {
   const f = b.dataset.f;
   if (f === 'image') void runExport('front', expSize);
+  else if (f === 'video') void runExport('video', '1080p'); // 4K would keep the stand busy for minutes
   else if (f === 'card' && cardPromise) download(await cardPromise, 'kesi-weaving-record.png'); // waits if not ready yet
   else if (f === 'again') {
     closeFinish(); // the camera eases back while the weave begins
@@ -1666,7 +1682,7 @@ function useImage(img: RGBAImage, name: string): void {
   }
   replaceDrawing(d, `${name}  ${img.width}×${img.height} → ${d.palette.length / 3} colours`);
 }
-attachImageDrop(document.getElementById('drop')!, useImage, toast);
+if (!KIOSK) attachImageDrop(document.getElementById('drop')!, useImage, toast);
 
 // ---- Pointer ----
 let stroke: { snap: Snap; x: number; y: number } | null = null;
@@ -1863,6 +1879,7 @@ window.addEventListener('keyup', (e) => {
 // ---- Expert panel (lil-gui) ----
 const gui = new GUI({ title: 'Expert' });
 gui.close();
+if (KIOSK) gui.hide();
 const redraw = () => (dirty = true);
 let timer = 0;
 const later = () => {
@@ -1964,6 +1981,7 @@ rebuild(true);
 // cancels. Weaving in progress, an export, or an open file dialog count as
 // someone being there. ?idle=0 opens straight at ①.
 const IDLE_AFTER_MS = 90_000;
+const KIOSK_REFRESH_MS = 4 * 3600_000;
 const IDLE_WARN_MS = 10_000; // the 还在吗？ warning before idle
 const IDLE_HOLD_MS = 1_500; // the finished cloth rests on the loom before it is taken off
 // The first screen opens on what the visitor will end up with: the finished
@@ -1988,6 +2006,15 @@ let lastInput = performance.now();
 const touch = () => (lastInput = performance.now());
 for (const t of ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const) window.addEventListener(t, touch, { passive: true, capture: true });
 document.querySelector<HTMLButtonElement>('#idle .begin')!.onclick = () => exitIdle();
+if (KIOSK) {
+  // Two ways in: draw, or straight to ② with the sample (about 90 seconds in all).
+  document.querySelector('#idle .begin .en')!.textContent = 'Draw your own';
+  const use = document.querySelector<HTMLButtonElement>('#idle .use')!;
+  use.hidden = false;
+  use.onclick = () => exitIdle('tech');
+  document.querySelector<HTMLElement>('#finish [data-f=video]')!.hidden = false;
+  document.querySelector<HTMLElement>('#finish [data-f=share]')!.hidden = true; // the visitor's own apps are not on this machine
+}
 /** Everything the last visitor changed goes back to its default. */
 function resetVisitor(): void {
   stroke = null; // a stroke in progress is dropped (the drawing is replaced below)
@@ -2002,6 +2029,8 @@ function resetVisitor(): void {
   toggles.backlit = false;
   toggles.flipped = false;
   weaving.mode = 'regions';
+  speedEl.value = speedEl.defaultValue;
+  weaving.stepsPerSec = speedOf(+speedEl.value);
   draw.brush = BRUSH_DEFAULT;
   draw.color = 1;
   drawPanel.setTool('brush');
@@ -2047,6 +2076,8 @@ function showIdleCloth(): void {
   weaving.k = null;
   weaving.playing = false;
   applyProgress(true);
+  // A stand runs for days: start afresh now and then, while nobody is there.
+  if (KIOSK && performance.now() > KIOSK_REFRESH_MS) return refresh();
   idleCloth = performance.now();
   setIdleCaption('The finished cloth');
 }
@@ -2078,7 +2109,7 @@ function endIdleCloth(): void {
   loomUi.view = 'loom';
   loomUi.m = 0;
 }
-function exitIdle(): void {
+function exitIdle(to: 'draw' | 'tech' = 'draw'): void {
   if (!idle) return;
   idle = false;
   clearTimeout(idleSwap);
@@ -2089,7 +2120,7 @@ function exitIdle(): void {
   document.body.classList.remove('idle');
   weaving.playing = false;
   touch();
-  goStage('draw', () => {
+  goStage(to, () => {
     endDirected();
     endIdleCloth();
     weaving.k = null; // null = the finished cloth: the idle loop's half-woven state is not carried into ③
@@ -2132,7 +2163,8 @@ function idleTick(now: number): void {
     return;
   }
   if (TOUR) return; // the tour plays to its end and stays there: no "Still there?", no idle
-  const present = exporting || fileDialogOpen || (stage === 'weave' && weaving.playing);
+  // On a stand only the paced weave counts (it ends by itself): at the slowest speed a left-behind weave would run for hours.
+  const present = exporting || fileDialogOpen || (stage === 'weave' && weaving.playing && (director.on || !KIOSK));
   if (present) lastInput = now;
   if (stageFade || idleFade) return;
   const away = now - lastInput;
@@ -2146,7 +2178,7 @@ if (import.meta.env.DEV) {
 
 setStage('draw');
 syncInert();
-if (TOUR || new URLSearchParams(location.search).get('idle') !== '0') enterIdle(); // the tour always starts on the first screen
+if (TOUR || KIOSK || new URLSearchParams(location.search).get('idle') !== '0') enterIdle(); // the tour always starts on the first screen
 else document.body.classList.remove('idle'); // index.html starts idle, so no panel flashes up on loading
 
 // ---- ?tour=1: the scripted tour for a screen recording (tour/tour.ts) ----
@@ -2261,7 +2293,7 @@ function frame(now: number): void {
       weaving.playing = false;
       const wasDirected = director.on;
       endDirected();
-      if (wasDirected && !idle && !tourHold) showFinish();
+      if ((wasDirected || KIOSK) && !idle && !tourHold) showFinish();
       updateWeaveUi(true);
     }
     applyProgress();
@@ -2272,6 +2304,7 @@ function frame(now: number): void {
   }
   if (annos.active && stage === 'weave') annos.draw(now, (w, r, gap) => projectCell(w, r, gap));
   if (exporting) {
+    if (!KIOSK || now - exportMoved < EXPORT_STUCK_MS) beat(); // no beat: the watchdog restarts the stand
     requestAnimationFrame(frame);
     return;
   }
@@ -2289,6 +2322,7 @@ function frame(now: number): void {
     }
     dirty = stage === 'weave' && weaving.playing && loomUi.m < 1; // shuttles move every frame
   }
+  beat();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

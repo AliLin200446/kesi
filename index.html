@@ -4,12 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>缂丝 kesi · continuous warp, discontinuous weft</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@300;500&family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@300;400&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="stylesheet" href="/src/ui/fonts.css" />
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
   <body class="idle">
@@ -43,6 +38,7 @@
       <div class="actions">
         <button data-f="image">Save the image</button>
         <button data-f="card">Save the record</button>
+        <button data-f="video" hidden>Save the video</button>
         <button data-f="share">Share</button>
         <button data-f="again">Weave it again</button>
       </div>
@@ -56,7 +52,7 @@
         <p class="en line">Warp threads are stretched along the loom; the coloured weft is carried across them by shuttles.</p>
         <p class="en line">In kesi no weft crosses the whole cloth: each block of colour is woven by its own shuttles, which turn back where the colour ends. Where two colours meet side by side a slit opens, unless the weaver joins it.</p>
         <p class="en line do">Draw a pattern, choose how each part is woven, and watch it woven.</p>
-        <button class="begin"><span class="en">Begin</span></button>
+        <button class="begin"><span class="en">Begin</span></button><button class="use" hidden>Use this pattern</button>
       </div>
       <p class="caption" aria-live="off"></p>
     </section>
@@ -68,6 +64,6 @@
     <div id="source"></div>
     <div id="toast"></div>
     <div id="drop"><span class="en">Drop an image to weave it</span></div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>

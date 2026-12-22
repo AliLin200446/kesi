@@ -10,7 +10,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const NAMES = [/\bali[\s_.-]*lin/i, /alilin/i, /\blin[\s,_.-]+ali\b/i, /cl7578/i, /\/Users\/\w+/, /@(?:gmail|nyu|icloud|outlook|qq|163)\.\w+/i];
-const LEAKS = [/github\.com\/(?!Vanilagy)[\w-]+/i, /rel=["']author["']/i, /name=["']author["']/i, /sourceMappingURL/];
+const LEAKS = [/github\.com\/(?!Vanilagy|CatharsisFonts)[\w-]+/i, /rel=["']author["']/i, /name=["']author["']/i, /sourceMappingURL/];
 const bad = [];
 const walk = (dir) => {
   for (const f of readdirSync(dir)) {
@@ -23,9 +23,10 @@ const walk = (dir) => {
     }
   }
 };
-walk('dist');
+const dir = process.argv[2] ?? 'dist';
+walk(dir);
 if (bad.length) {
   console.error('Author traces in the build:\n' + bad.join('\n'));
   process.exit(1);
 }
-console.log('check-anon: no author traces in dist/');
+console.log('check-anon: no author traces in ' + dir + '/');

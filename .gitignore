@@ -1,5 +1,6 @@
 node_modules
 dist
+dist-kiosk
 
 # third-party reference material (screenshots, video frames): local only
 ref/

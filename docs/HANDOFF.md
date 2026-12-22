@@ -999,3 +999,56 @@ Anonymity: no author trace found in what is served.
 - Nit 2: Tab brings the panels back on the finished screen. Nits 1 and 3–5 left.
 - Timed: panels fade 20 s after the last input. `?tour=1` was replayed at 1920×1080 before the review fixes (29.2 s, no late mark), not after them.
 - Not verified: a real phone or tablet; the iOS Simulator (Xcode is not set up on this machine); Safari and Firefox.
+
+## REVIEW · Submission phase B (2026-12-21, review subagent)
+
+Scope: the uncommitted tree on v2-integration, tracked and untracked (index.html, package.json, src/boot.ts, src/main.ts, src/kiosk/*, src/ui/debug.ts, fonts.css, style.css, src/assets/, public/, kiosk/, scripts/*, docs/KIOSK.md, README, SPEC). Read the code; ran the checks and `kiosk-test.mjs`; wrote headless probes against copies of `dist-kiosk/` and against `dist/`, outside the repo.
+
+Checklist
+1. 越界: pass. Only files phase B needs; no new dependency.
+2. 契约一致性: n.a. No contract type or layout changed.
+3. 边界情况: checked live: "Finish now" once, 47 times in a row, and after progress was dragged to the end; video export cancelled; slowest speed left behind (idle after 90.5 s); Fine-tune left open in ② (idle after 89.5 s, closed again); the piece's process crashed (open again after 12 s); a long first frame; an encoder that never answers; four context losses on an ordinary visit.
+4. 禁止伪造: pass. The recording is the piece's own export and says that it is a recording.
+5. 常量出处: no craft constants; the new numbers are timings.
+6. 测试与构建: `tsc --noEmit` clean; 18 files / 191 tests pass; `build` and `build:kiosk` pass with both checks; `kiosk-test.mjs` 19 of 19.
+
+Outside kiosk mode: `?idle=0`, `?debug=1` and `?tour=1` load without script errors, with none of the kiosk buttons.
+Anonymity: no author trace found in `dist/` or `dist-kiosk/`. The video's tags are only `VideoHandler`, `Lavc libx264` and x264 settings (ffprobe, strings).
+
+**must**
+1. main.ts:2159 and 2298–2301, exporter.ts:103 and 106: an export that never ends holds the stand for good. If the video encoder stops answering, the page goes on drawing and beating, `exporting` counts as someone being there, and Cancel is read only between frames. Probe (encoder stubbed to never answer): "Exporting…" stayed after Cancel and for the 65 s watched, with no restart; by the code nothing ends it. This is the "page is stuck" case that phase B has to recover from. Fix: in kiosk, restart when export progress has not moved for about 30 s.
+
+**should**
+1. watch.ts:70 + KESI.html:55, 65: slow computers can be restarted falsely. The page beats before its first frame is drawn, and the shell takes any beat as "started", so the 45 s loading allowance becomes 12 s. Probe (first frame blocked for 15 s, after the first beat): restarts at 14, 28 and 42 s, the recording at 56 s, and never the piece. A slow first shader compile would do the same. Fix: send the beat with whether a frame has been drawn. A single block over 12 s later on also restarts, in front of the visitor.
+2. main.ts:1120, 1155: pressing "Finish now" again slows it down, because each press spreads what is left over another 2.5 s. One press: 2.6 s; pressing repeatedly: 7.9 s. Fix: ignore presses while `director.rush` is set.
+3. main.ts:2013 `resetVisitor`: the speed slider is not reset (still 0 for the next visitor in the probe). Once that visitor touches progress or order, the weave runs at 0.5 steps/s and looks stopped. KIOSK.md:44 says everything goes back to its default.
+4. watch.ts:60: on ordinary visits a lost context now reloads the page without asking, and the visitor's drawing is gone (seen). After the fourth loss within 3 minutes the page says that the browser could not start WebGL2, which is not true (fallback.ts:17). Phones can drop the context of a page in the background. Fix: outside kiosk, keep the drawing or offer a reload, and reword the line.
+5. start-mac.command:18, start-windows.bat:15: `--disable-session-crashed-bubble` is not in the Chrome 161 binary; `--hide-crash-restore-bubble` is. After a power cut "Restore pages?" may lie over the piece. `--disable-pinch` and `--overscroll-history-navigation` are not in the Mac binary either (the page blocks pinch itself).
+6. start-mac.command, start-windows.bat: nothing stops a second copy (login item plus a double-click). By reading: the second Chrome hands its page to the first and exits, so the script opens another window every 5 s. In headless a second start on the same profile did exit at once. Fix: a lock, or a check for a running copy.
+7. KIOSK.md:26: from macOS 15, right-click → Open no longer passes Gatekeeper for a file marked as downloaded; it is System Settings → Privacy & Security → Open Anyway. Also add "save one file during setup": macOS may ask for access to Downloads on the first save, in front of a visitor.
+8. public/font-licenses.txt:7: the notice for Noto Serif SC ("Copyright 2012 Google Inc.") is not the one in the shipped font, which says "(c) 2017-2024 Adobe (http://www.adobe.com/)". The OFL asks for the font's own notice.
+9. watch.ts:22–43, main.ts:2072: `?kiosk=1` on a website reloads from the server on every restart and every 4 hours. If the network is down at that moment the browser's error page stays, with nothing to recover it. KIOSK.md §3 should say that a website is not for unattended use.
+
+**nit**
+1. KESI.html:47: the count is cleared when the recording starts, so a piece that always hangs gets four more tries every 5 minutes (about 1 to 3 minutes of a dead screen each time). One failed try could go straight back to the recording.
+2. mode.ts:10: `?kiosk=1` inside any other frame counts as being in the shell, so nothing answers its restart or fallback messages.
+3. Chrome may refuse 3D to a page after repeated GPU resets; the recording then plays sooner than KIOSK.md §4 says. `--disable-domain-blocking-for-3d-apis` exists in Chrome 161. Not tried.
+4. KESI.html itself has no guard: if its own process dies, Chrome stays open and the start script does not notice.
+5. fetch-fonts.mjs:19 does not read CSS, but check-offline.mjs does: a Chinese character used only in CSS fails the build, and running the script again does not help.
+6. `dist-kiosk/` holds the 9 MB video twice; the copy in `app/assets/` is used only when the shell is not.
+7. kiosk-test.mjs:166: on a time-out it exits without closing its browsers. Two from a 22:44 run (pids 18082, 18084) were still running at 22:59; left alone.
+8. Saved videos (37 MB in the test) pile up on the stand's disk; KIOSK.md §6 lists this as open.
+
+**Not verified**: any headed Chrome, so also `--kiosk` itself, the download bubble or prompts over the piece, the restore bubble and a double start; Windows (`start-windows.bat` read only: quoting and block syntax look right); the Mac script with real Chrome (with a stand-in browser its arguments survive spaces, an apostrophe, `$`, `&` and `#`, and it reopens after closing); real touch; a slow computer; real sleep and wake; a hidden window; a day of running and memory growth; the 4-hour refresh and the 5-minute retry (by reading); a paused weave going idle (by reading); a full `?tour=1` run; Safari and Firefox; the Cormorant and Plex notices against their upstream licence files.
+
+**Blockers**: must 1.
+
+## DONE · Submission phase B, exhibition mode (2026-12-21, Claude)
+
+- `?kiosk=1` and the offline package (`npm run build:kiosk`), as in docs/KIOSK.md. New entry `src/boot.ts`; fonts shipped with the piece; `check-offline` in every build.
+- Review must 1 fixed: on a stand, an export that has not moved for 30 s stops the heartbeat, and the piece restarts (tested with an encoder that never answers).
+- Should 1: the first heartbeat comes with the first picture; a slow start gets up to 50–60 s, silence later 20 s (tested with a 22 s first frame). Should 2, 3: "Finish now" pressed again does nothing; the speed goes back to its default. Should 5–9: launcher flags and lock, Gatekeeper and Downloads notes, the font's own copyright line, `?kiosk=1` on a website described as not for unattended use.
+- Should 4, partly: an ordinary visit still reloads when WebGL is lost, because the picture cannot be brought back in place and the drawing goes with it; the message after repeated losses is now the right one.
+- Found after the review, by running all scenarios at once: after a hang the new frame was often put into the same hung process and never answered. The shell now writes the piece into the frame (`srcdoc`) and waits 3 s; the launchers also ask Chrome for one process per document. Before: 12 of 12 failed under load; after: all recovered, also two hangs in a row.
+- Nits left: after the recording a piece that always hangs is tried again every 5 minutes; nothing recovers the shell page if its own process dies; saved videos pile up on the stand's disk (KIOSK.md §6, Ali decides).
+- Not verified: headed Chrome in `--kiosk` on a real stand, a second computer, Windows, a real touch screen, a full day, the 4-hour refresh and the 5-minute retry (read only).
