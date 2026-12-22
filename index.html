@@ -12,7 +12,7 @@
     />
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
-  <body>
+  <body class="idle">
     <canvas id="fabric"></canvas>
     <header id="title">
       <span class="zh" lang="zh">缂丝</span><span class="en">kesi — continuous warp, discontinuous weft</span>
@@ -47,15 +47,18 @@
         <button data-f="again">Weave it again</button>
       </div>
     </section>
-    <div id="stillhere" role="status" aria-live="polite"><div class="en">Still there?</div><div class="sub">Move or press any key to stay.</div></div>
+    <div id="stillhere" role="status" aria-live="polite"><div class="en">Still there?</div><div class="sub">Touch, move or press any key to stay.</div></div>
     <section id="idle" aria-label="kesi">
       <div class="vt"><h1 class="zh" lang="zh">缂丝</h1></div>
       <div class="side">
         <p class="en title-en"><span class="term">kesi</span></p>
         <p class="en term-line"><span lang="zh">通经断纬</span> tongjing duanwei <span class="gloss">— continuous warp, discontinuous weft</span></p>
-        <p class="en line">Draw a pattern, choose how each part is woven, and watch it woven on the loom, pass by pass.</p>
+        <p class="en line">Warp threads are stretched along the loom; the coloured weft is carried across them by shuttles.</p>
+        <p class="en line">In kesi no weft crosses the whole cloth: each block of colour is woven by its own shuttles, which turn back where the colour ends. Where two colours meet side by side a slit opens, unless the weaver joins it.</p>
+        <p class="en line do">Draw a pattern, choose how each part is woven, and watch it woven.</p>
         <button class="begin"><span class="en">Begin</span></button>
       </div>
+      <p class="caption" aria-live="off"></p>
     </section>
     <aside id="left"></aside>
     <aside id="stats"></aside>

@@ -8,7 +8,7 @@ import { releaseTour, TOUR } from './tour/guard';
 import GUI from 'lil-gui';
 import type { Assignments, Drawing, Regions } from './contracts';
 import { attachCameraControls, fitCamera, screenToCloth, type Camera } from './interact/camera';
-import { attachOrbitControls, clothSurface, fitOrbit, orbitFrame, orbitPick, orbitRay, type Orbit, type Surface } from './interact/orbit';
+import { attachOrbitControls, clothSurface, fitOrbit, orbitFrame, orbitPick, orbitRay, turnTo, type Orbit, type Surface } from './interact/orbit';
 import { AnnotationLayer, pickAnnotations } from './ui/annotations';
 import { canExportVideo, dataCardBlob, EXPORT_SIZES, download, exportImage, exportVideo, stillOrbit, type ExportHost, type ExportScene, type ExportSize, type ImageView } from './export/exporter';
 import { buildSchedule, writeStepStates, type ScheduleResult } from './weave/schedule';
@@ -241,16 +241,30 @@ function loomOrbit(vw = canvas.width, vh = canvas.height, insets = true): Orbit 
   // The whole loom in view, rack to cloth beam (dist found by eye at 16:10 and 16:9).
   const dist = 2.9 * Math.max(d.W, 0.8 * d.H) * Math.max(1, (vh / vw) * 1.4);
   const dpr = window.devicePixelRatio || 1;
-  const narrow = canvas.clientWidth < 760;
+  // Held sideways, a phone's first and finished screens are side by side, as on a wide one.
+  const short = (idle || finished) && canvas.clientHeight < 480;
+  const narrow = canvas.clientWidth < 760 && !short;
   // Idle: the loom stands to the right of the title.
   const idleView = idle && insets && !narrow;
   // Finished (③): the camera has stepped back; the loom stands left of the record card.
   const doneView = finished && insets && !narrow;
-  const inL = idleView ? 0.4 * vw : doneView ? 0 : insets && !narrow ? 290 * dpr : 0;
+  const inL = idleView ? (short ? 0.5 : 0.4) * vw : doneView ? 0 : insets && !narrow ? 290 * dpr : 0;
   const inR = idleView ? 0.02 * vw : doneView ? 0.44 * vw : insets && !narrow ? 230 * dpr : 0;
-  const dd = idleView ? dist * 1.05 : doneView ? dist * 2.0 : dist;
+  const [top, bottom] = narrow && insets ? narrowInsets().map((v) => v * dpr) : [0, 0];
+  // Phones: rack to cloth beam is about 0.72 of the width; step back when the free height is less.
+  const small = narrow && insets ? Math.max(1, (0.72 * vw) / Math.max(1, vh - top - bottom)) : 1;
+  const dd = idleView ? dist * 1.05 : doneView ? dist * 2.0 : dist * small;
   const ppu = vh / (2 * dd * Math.tan(fov / 2));
-  return { yaw: idleView ? -0.12 : 0, pitch: doneView ? 0.42 : 0.5, dist: dd, tx: t[0] - (inL - inR) / 2 / ppu, ty: t[1], tz: t[2], fov };
+  const pitch = doneView ? 0.42 : 0.5;
+  // Phones: the loom stands in what the title, the record or the panel leave free.
+  const dy = (top - bottom) / 2 / ppu; // along the camera's up
+  return { yaw: idleView ? -0.12 : 0, pitch, dist: dd, tx: t[0] - (inL - inR) / 2 / ppu, ty: t[1] + dy * Math.cos(pitch), tz: t[2] - dy * Math.sin(pitch), fov };
+}
+/** Phones: css px kept free above and below the cloth: the first screen's words, the record card, or the panel. */
+function narrowInsets(): [number, number] {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  // Measured, not a share of the height: on a small phone the words take more of it.
+  return idle ? [document.querySelector('#idle .begin')!.getBoundingClientRect().bottom + 18, 44] : finished ? [h * 0.09 + 56, h * 0.22 + w * 0.55 + 20] : [104, h * 0.46 + 52];
 }
 /** Start the move to the loom or off it (1.6 s). */
 function setLoomView(v: 'loom' | 'off'): void {
@@ -267,10 +281,26 @@ function setLoomView(v: 'loom' | 'off'): void {
   syncSteps(); // 'On the loom' / 'Off the loom'
 }
 const offFit = (): Orbit => {
+  // Css px kept free: the step bar above, the view bar below, the panel, and on
+  // the finished screen the record card, so none of them ever lies on the cloth.
   const d = window.devicePixelRatio || 1;
-  const narrow = canvas.clientWidth < 760;
-  return fitOrbit(surface(), canvas.width, canvas.height, narrow ? 0 : 290 * d, narrow ? 0 : 230 * d);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const short = (idle || finished) && h < 480; // a phone held sideways: side by side
+  const narrow = w < 760 && !short;
+  const [l, r, t, b] = narrow
+    ? [16, 16, ...narrowInsets()]
+    : short ? (idle ? [w * 0.52, 16, 16, 40] : [16, w * 0.46, 56, 16])
+    : idle ? [Math.max(w * 0.4, w * 0.09 + 420), w * 0.05, 56, 76]
+      : finished ? [36, w * 0.04 + Math.min(w * 0.38, 640) + 40, 76, 72]
+      : [352, 210, 72, 72];
+  const k = Math.min(1, (0.7 * h) / (t + b)); // whatever is kept free, the cloth keeps some of the height
+  return fitOrbit(surface(), canvas.width, canvas.height, l * d, r * d, t * k * d, b * k * d);
 };
+/** Turn the cloth (off the loom: in place, whatever the panels leave free). */
+function setYaw(yaw: number): void {
+  if (loomUi.m < 1) orbit.yaw = yaw;
+  else turnTo(orbit, yaw, offFit());
+}
 const lerpOrbit = (a: Orbit, b: Orbit, e: number): Orbit => {
   let dy = b.yaw - a.yaw;
   dy = Math.atan2(Math.sin(dy), Math.cos(dy));
@@ -393,6 +423,7 @@ function rebuild(refit: boolean): boolean {
   uploadWithProgress();
   if (stage === 'weave') ensureTails();
   renderer.uploadSource(drawingImage(drawing));
+  if (stage === 'draw') syncSteps(); // the step line depends on whether this is still the sample
   renderStats(b, expert.slitMinRun, tailInfo());
   uploadHilite();
   updateGrid();
@@ -783,6 +814,12 @@ const guideOverlay = new GuideOverlay(document.body, (key) => {
   updateGrid();
 }, () => (dirty = true));
 guide.el.addEventListener('scroll', () => (dirty = true), { passive: true }); // the line follows the label
+// Phones: the choices grow when Fine-tune opens; the cloth makes room.
+guide.el.addEventListener('toggle', () => {
+  if (stage !== 'tech' || canvas.clientWidth >= 760) return;
+  Object.assign(cam, fit());
+  dirty = true;
+}, { capture: true });
 // Weave the ② pictures while the browser is idle, so the first visit to ② does not wait for them.
 (window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500)))(() => guidePreviews());
 
@@ -795,7 +832,7 @@ weavePanel.className = 'panel weave';
 weavePanel.innerHTML = `
   <div class="spine"><span class="zh" lang="zh">通经断纬</span><span class="pinyin">tongjing duanwei</span></div>
   <div class="leaf">
-    <p class="gloss">continuous warp, discontinuous weft: one shuttle per colour block, slits where colours meet</p>
+    <p class="gloss">continuous warp, discontinuous weft: each colour block has its own shuttles; slits open where colours meet</p>
     <section class="grp" aria-label="View">
       <h3>View</h3>
       <div class="pair"><button data-v="loom">On the loom</button><span class="bar" aria-hidden="true"></span><button data-v="off">Off the loom</button></div>
@@ -1136,6 +1173,7 @@ function showFinish(): void {
   flipAfterMove = false;
   loomMove = { from: { ...orbit }, to: fitOrbitNow(), m0: loomUi.m, m1: loomMove ? loomMove.m1 : loomUi.m, t: 0, dur: 3.2 };
   document.body.classList.add('finished');
+  recede.reveal(); // the panels step aside for the cloth and its record
   syncInert();
   dirty = true;
 }
@@ -1149,6 +1187,7 @@ function closeFinish(moveBack = true): void {
   if (finishUrl) URL.revokeObjectURL(finishUrl);
   finishUrl = '';
   document.body.classList.remove('finished');
+  recede.reveal();
   if (moveBack && stage === 'weave') loomMove = { from: { ...orbit }, to: fitOrbitNow(), m0: loomUi.m, m1: loomMove ? loomMove.m1 : loomUi.m, t: 0 };
   syncInert();
   syncViewbar();
@@ -1444,10 +1483,17 @@ const stepNext = stepnav.querySelector<HTMLButtonElement>('.next')!;
 const vtitle = document.getElementById('vtitle')!;
 const STEP_TEXT: Record<Stage, { en: string; next?: string; skip?: string }> = {
   // On phones ① keeps its step line on one line: at 320 px wide it has ~4 px to spare.
-  draw: { en: 'Draw the pattern in threads', next: 'Next: choose how it is woven', skip: 'Skip with the sample' },
+  draw: { en: 'Draw the pattern in threads', next: 'Next: choose how it is woven', skip: 'Use the sample' },
   tech: { en: 'Choose how each part is woven', next: 'Next: weave it', skip: 'Use the defaults and skip' },
   weave: { en: 'On the loom' },
 };
+/** ① still shows the sample cloud as it was loaded. */
+let sampleRef: Drawing | null = null;
+function isSample(): boolean {
+  if (sampleRef?.warps !== drawing.warps || sampleRef.rows !== drawing.rows) sampleRef = demoCloud(drawing.warps, drawing.rows);
+  const a = sampleRef.cells, b = drawing.cells;
+  return a.every((v, k) => v === b[k]);
+}
 function syncSteps(): void {
   const i = STAGE_ORDER.indexOf(stage);
   stageBtns.forEach((b) => {
@@ -1461,8 +1507,11 @@ function syncSteps(): void {
   vtitle.querySelector('.stage')!.textContent = stage === 'weave' && loomUi.view === 'off' ? 'Off the loom' : t.en;
   stepnav.hidden = !t.next;
   if (t.next && t.skip) {
-    stepNext.textContent = t.next;
+    // With the sample untouched there is one thing to do next: use it (or draw on it).
+    const sample = stage === 'draw' && isSample();
+    stepNext.textContent = sample ? 'Use this pattern' : t.next;
     stepSkip.textContent = t.skip;
+    stepSkip.hidden = sample;
   }
   placeTitle();
 }
@@ -1498,7 +1547,7 @@ function placeTitle(): void {
   }
   vtitle.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
-const recede = new Recede({ near: 90, delay: 1800, onChange: () => syncInert() });
+const recede = new Recede({ near: 90, delay: 20_000, hold: () => stage === 'tech', quiet: () => finished, onChange: () => syncInert() });
 recede.add(() => document.getElementById('left'));
 recede.add(() => document.querySelector<HTMLElement>('.lil-gui.root'));
 recede.add(() => document.getElementById('stats'));
@@ -1549,11 +1598,13 @@ function setStage(s: Stage): void {
   updateCursor();
   Object.assign(cam, fit());
   syncSteps();
+  left.scrollTop = 0; // the panel is shared: a new stage's opens at its top
   recede.reveal(); // show the panels on arrival, then let them recede
   dirty = true;
 }
 /** The one line of guidance at the top centre; fades in when it changes. */
 let hintText = '';
+const TOUCH_ONLY = !window.matchMedia('(any-hover: hover)').matches; // no keys or mouse to mention
 function setHint(t: string): void {
   if (t === hintText) return;
   hintText = t;
@@ -1564,7 +1615,8 @@ function setHint(t: string): void {
 }
 function updateCursor(): void {
   canvas.dataset.cursor = stage === 'draw' ? (draw.tool === 'brush' ? 'paint' : draw.tool) : stage === 'tech' ? 'pick' : 'grab';
-  setHint(TOOLS.find((t) => t.id === draw.tool)!.hint);
+  const h = TOOLS.find((t) => t.id === draw.tool)!;
+  setHint((TOUCH_ONLY && h.touchHint) || h.hint);
   updateBrushCursor();
   updateFillPreview();
 }
@@ -1624,7 +1676,7 @@ attachCameraControls(canvas, cam, fit, () => (dirty = true), (e) => stage !== 'd
 attachOrbitControls(canvas, orbit, surface, fitOrbitNow, () => stage === 'weave', () => {
   dirty = true;
   cancelLoomMove(); // a hand on the camera ends a move
-}, (px, py) => (loomUi.m < 1 ? loomPick(px, py) : undefined) as V3 | null);
+}, (px, py) => (loomUi.m < 1 ? loomPick(px, py) : undefined) as V3 | null, setYaw);
 
 function applyTool(x: number, y: number): void {
   paintBrush(drawing, x, y, draw.brush, draw.color);
@@ -1913,7 +1965,14 @@ rebuild(true);
 // someone being there. ?idle=0 opens straight at ①.
 const IDLE_AFTER_MS = 90_000;
 const IDLE_WARN_MS = 10_000; // the 还在吗？ warning before idle
-const IDLE_HOLD_MS = 5_000; // the finished cloth rests before it starts again
+const IDLE_HOLD_MS = 1_500; // the finished cloth rests on the loom before it is taken off
+// The first screen opens on what the visitor will end up with: the finished
+// cloth off the loom, then held to the light; then the loom weaves it, and
+// the cloth comes off again (a loop).
+const IDLE_FRONT_MS = 2_500;
+const IDLE_BACK_LIGHT = 5; // a stronger lamp than ③'s: seen from across a room (visual choice)
+const IDLE_CLOTH_MS = 9_000; // front, then backlit, before the loom
+const IDLE_SWAY = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.22; // radians, a slow turn so the slits and the silk catch the light
 // Defaults to hand the next visitor (taken before anyone has touched anything).
 const EXPERT_DEFAULTS = { ...expert };
 const SILK_DEFAULTS = { ...silk };
@@ -1921,6 +1980,8 @@ const VIEW_DEFAULTS = { ...view };
 const ANIM_DEFAULTS = { ...anim };
 const TAIL_DEFAULTS = { ...tailOpts };
 let idleHold = 0;
+let idleCloth = 0; // when the finished cloth came up (0 = on the loom)
+let idleSwap = 0; // the fade from the cloth to the loom
 let idleFade = 0;
 let warned = false;
 let lastInput = performance.now();
@@ -1968,9 +2029,12 @@ function enterIdle(fade = false): void {
     resetVisitor();
     idle = true;
     document.body.classList.add('idle');
-    setStage('weave'); // fits the camera for idle (loomOrbit reads `idle`)
+    // The scripted tour opens on the loom at work (its storyboard).
+    if (!TOUR) loomUi.view = 'off';
+    setStage('weave'); // fits the camera for idle (loomOrbit / offFit read `idle`)
     idleHold = 0;
-    startDirected(); // the same paced weave a visitor sees in ③
+    if (TOUR) startDirected(); // the same paced weave a visitor sees in ③
+    else showIdleCloth();
     syncInert();
     document.body.classList.remove('fading');
   };
@@ -1978,9 +2042,48 @@ function enterIdle(fade = false): void {
   document.body.classList.add('fading');
   idleFade = window.setTimeout(go, FADE_MS);
 }
+/** The finished cloth on the first screen, front first. */
+function showIdleCloth(): void {
+  weaving.k = null;
+  weaving.playing = false;
+  applyProgress(true);
+  idleCloth = performance.now();
+  setIdleCaption('The finished cloth');
+}
+const idleCaption = document.querySelector<HTMLElement>('#idle .caption')!;
+function setIdleCaption(t: string): void {
+  if (t) idleCaption.textContent = t;
+  idleCaption.classList.toggle('on', !!t);
+}
+/** From the cloth to the loom: fade out, swap, fade in; the weave starts from the first pass. */
+function idleToLoom(): void {
+  setIdleCaption('');
+  document.body.classList.add('fading');
+  idleSwap = window.setTimeout(() => {
+    idleSwap = 0;
+    endIdleCloth();
+    Object.assign(orbit, fitOrbitNow());
+    startDirected();
+    syncWeave();
+    document.body.classList.remove('fading');
+  }, FADE_MS);
+}
+/** Put the light and the loom back as ③ expects them. */
+function endIdleCloth(): void {
+  idleCloth = 0;
+  toggles.backlit = false;
+  silk.backlight = 0;
+  silk.backIntensity = SILK_DEFAULTS.backIntensity;
+  loomMove = null;
+  loomUi.view = 'loom';
+  loomUi.m = 0;
+}
 function exitIdle(): void {
   if (!idle) return;
   idle = false;
+  clearTimeout(idleSwap);
+  idleSwap = 0;
+  setIdleCaption('');
   // Fade the loom out with the title, so ③'s panels never show on the way to ①.
   document.body.classList.add('fading');
   document.body.classList.remove('idle');
@@ -1988,6 +2091,7 @@ function exitIdle(): void {
   touch();
   goStage('draw', () => {
     endDirected();
+    endIdleCloth();
     weaving.k = null; // null = the finished cloth: the idle loop's half-woven state is not carried into ③
     applyProgress(true);
   });
@@ -2002,12 +2106,28 @@ function setWarn(on: boolean): void {
 /** Per frame: keep the idle loop going, or fall back to idle when nobody is there. */
 function idleTick(now: number): void {
   if (idle) {
-    if (stage !== 'weave' || weaving.playing) return;
+    if (stage !== 'weave' || weaving.playing || idleSwap || loomMove) return;
+    if (idleCloth) {
+      const t = now - idleCloth;
+      if (t > IDLE_CLOTH_MS) return idleToLoom();
+      Object.assign(orbit, offFit()); // every frame: the words above may still change height (fonts loading)
+      setYaw(IDLE_SWAY * Math.sin((2 * Math.PI * Math.max(0, t)) / IDLE_CLOTH_MS));
+      dirty = true;
+      if (t > IDLE_FRONT_MS && !toggles.backlit) {
+        toggles.backlit = true;
+        silk.backIntensity = IDLE_BACK_LIGHT;
+        setIdleCaption('Held to the light, the slits between the colours shine');
+      }
+      return;
+    }
+    if (loomUi.view === 'off') return showIdleCloth(); // just taken off the loom
     if (!idleHold) idleHold = now + IDLE_HOLD_MS;
     else if (now > idleHold) {
       idleHold = 0;
-      Object.assign(orbit, fitOrbitNow()); // the camera back where the loop began
-      startDirected();
+      if (TOUR) {
+        Object.assign(orbit, fitOrbitNow()); // the camera back where the loop began
+        startDirected();
+      } else setLoomView('off'); // woven: off the loom, and to the light
     }
     return;
   }
@@ -2027,6 +2147,7 @@ if (import.meta.env.DEV) {
 setStage('draw');
 syncInert();
 if (TOUR || new URLSearchParams(location.search).get('idle') !== '0') enterIdle(); // the tour always starts on the first screen
+else document.body.classList.remove('idle'); // index.html starts idle, so no panel flashes up on loading
 
 // ---- ?tour=1: the scripted tour for a screen recording (tour/tour.ts) ----
 /** While the tour holds it, the end of the weave does not open the finished screen. */
@@ -2053,7 +2174,7 @@ if (TOUR) {
       };
       const step = () => {
         const f = Math.min(1, (performance.now() - t0) / ms);
-        orbit.yaw = y0 + yaw * (f * f * (3 - 2 * f));
+        setYaw(y0 + yaw * (f * f * (3 - 2 * f)));
         dirty = true;
         if (f < 1) requestAnimationFrame(step);
         else done();
@@ -2087,7 +2208,7 @@ function frame(now: number): void {
   if (flipYaw !== null) {
     const step = (Math.PI / 1.1) * dt; // ~1.1 s per half turn
     const d = flipYaw - orbit.yaw;
-    orbit.yaw = Math.abs(d) <= step ? flipYaw : orbit.yaw + Math.sign(d) * step;
+    setYaw(Math.abs(d) <= step ? flipYaw : orbit.yaw + Math.sign(d) * step);
     if (orbit.yaw === flipYaw) flipYaw = null;
     dirty = true;
   }

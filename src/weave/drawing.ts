@@ -21,7 +21,7 @@ export const DEFAULT_THREADS: { hex: string; zh: string; en: string }[] = [
   // historical palette. The ground (#0) is a quiet slate, so the pattern,
   // not the field, holds the eye. Every pair is at least 15 ΔE2000 apart,
   // and the ground at least 18.9 from every thread (checked by script).
-  { hex: '#606a74', zh: '青灰', en: 'slate (ground)' },
+  { hex: '#606a74', zh: '青灰', en: 'slate, ground' },
   { hex: '#ebe5d6', zh: '月白', en: 'moon white' },
   { hex: '#d3aa9e', zh: '浅茜', en: 'pale madder' },
   { hex: '#a5503f', zh: '茜红', en: 'madder' },

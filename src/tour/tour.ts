@@ -369,9 +369,13 @@ async function play(h: TourHooks, cur: Cursor, at: (s: number) => Promise<void>)
   h.holdFinish(false);
   h.showFinish();
   await at(29.2);
+  // The address shown is the one the page is served from, and only a public
+  // site's own: none on localhost or a *.vercel.app address (previews, and
+  // the submission address, whose pictures must carry no address).
+  if (/^localhost$|^[\d.:[\]]+$|\.vercel\.app$/.test(location.hostname)) return;
   const url = document.createElement('div');
   url.id = 'tour-url';
-  url.textContent = 'kesi.alilinlab.com';
+  url.textContent = location.hostname;
   document.body.appendChild(url);
   requestAnimationFrame(() => url.classList.add('on'));
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clothSurface, fitOrbit, orbitFrame, orbitPick, type Orbit, type Surface } from './orbit';
+import { clothSurface, fitOrbit, orbitFrame, orbitPick, turnTo, type Orbit, type Surface } from './orbit';
 
 const S: Surface = { width: 240, height: 242, bend: 0.3, wave: 0.4 };
 
@@ -36,5 +36,41 @@ describe('orbit camera', () => {
       const [px, py] = project(o, clothSurface({ ...S, bend: 0, wave: 0 }, u, v), vw, vh);
       expect(px >= 0 && px <= vw && py >= 0 && py <= vh).toBe(true);
     }
+  });
+});
+
+describe('framing (finished screen, turn over)', () => {
+  const s = { width: 240, height: 242, bend: 0, wave: 0 };
+  const vw = 1440, vh = 900;
+  /** Screen rectangle of the cloth, px. */
+  const rect = (o: Orbit) => {
+    const m = orbitFrame(o, vw / vh).viewProj;
+    const xs: number[] = [], ys: number[] = [];
+    for (const u of [0, 1]) for (const v of [0, 1]) {
+      const p = clothSurface(s, u, v);
+      const c = (i: number) => m[i] * p[0] + m[i + 4] * p[1] + m[i + 8] * p[2] + m[i + 12];
+      xs.push((c(0) / c(3) * 0.5 + 0.5) * vw);
+      ys.push((0.5 - (c(1) / c(3)) * 0.5) * vh);
+    }
+    return { l: Math.min(...xs), r: Math.max(...xs), t: Math.min(...ys), b: Math.max(...ys) };
+  };
+  it('keeps the cloth inside the free area, front and back', () => {
+    const fit = fitOrbit(s, vw, vh, 36, 645, 76, 72);
+    const back = { ...fit };
+    turnTo(back, Math.PI, fit);
+    for (const o of [fit, back]) {
+      const r = rect(o);
+      expect(r.l).toBeGreaterThanOrEqual(36);
+      expect(r.r).toBeLessThanOrEqual(vw - 645);
+      expect(r.t).toBeGreaterThanOrEqual(76);
+      expect(r.b).toBeLessThanOrEqual(vh - 72);
+    }
+    expect(rect(back).l).toBeCloseTo(rect(fit).l, 3);
+  });
+  it('close up, turning keeps the spot that is looked at', () => {
+    const fit = fitOrbit(s, vw, vh, 36, 645, 76, 72);
+    const o = { ...fit, dist: fit.dist * 0.01, tx: 40, tz: 0 };
+    turnTo(o, Math.PI, fit);
+    expect(Math.abs(o.tx - 40)).toBeLessThan(Math.abs(fit.tx) * 0.03);
   });
 });

@@ -1,74 +1,87 @@
 /**
- * Panels recede: an element fades out when the pointer has been away from it
- * for a moment, and comes back as the pointer nears (within `near` px of its
- * box). It stays while it holds keyboard focus. On touch-only screens there
- * is no hover, so nothing recedes. The fade itself is CSS (.receded).
+ * Panels recede: after `delay` ms without any input they fade out, and any
+ * input (pointer, touch, wheel, key) brings them back. A panel stays while
+ * the pointer rests on or near it, while it holds keyboard focus, and while
+ * `hold` says so (② is asking a question). On touch-only screens nothing
+ * recedes. In `quiet` moments (the finished screen: only the cloth and its
+ * record) a panel shows only while the pointer, or a tap, is on or near it;
+ * this holds on touch screens too. The fade itself is CSS (.receded).
  */
 export interface RecedeOptions {
   near?: number; // px around the element that count as "near"
-  delay?: number; // ms away before it fades
+  delay?: number; // ms without input before it fades
+  hold?: () => boolean; // true: nothing recedes now
+  quiet?: () => boolean; // true: only what is near the pointer shows
   onChange?: () => void; // after an element recedes or returns (e.g. to update inert)
 }
 
 export class Recede {
-  private items: { el: () => HTMLElement | null; timer: number }[] = [];
+  private items: (() => HTMLElement | null)[] = [];
   private enabled = window.matchMedia('(hover: hover)').matches;
   private near: number;
   private delay: number;
-  private onChange?: () => void;
+  private timer = 0;
   private last: { x: number; y: number } | null = null;
 
-  constructor(opts: RecedeOptions = {}) {
+  constructor(private opts: RecedeOptions = {}) {
     this.near = opts.near ?? 90;
-    this.delay = opts.delay ?? 1800;
-    this.onChange = opts.onChange;
+    this.delay = opts.delay ?? 20_000;
     // The pointer left the window: it is near nothing.
-    document.documentElement.addEventListener('pointerleave', () => {
-      this.last = null;
-      this.update();
-    });
-    // Keyboard users: Tab brings every panel back (receded panels are inert).
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Tab') this.reveal();
-    }, { capture: true });
+    document.documentElement.addEventListener('pointerleave', () => (this.last = null));
     window.addEventListener('pointermove', (e) => {
-      if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
       this.last = { x: e.clientX, y: e.clientY };
-      this.update();
-    }, { passive: true });
+      this.reveal();
+    }, { passive: true, capture: true });
+    // Capture: Tab must find the panels back (receded panels are inert).
+    window.addEventListener('pointerdown', (e) => {
+      this.last = { x: e.clientX, y: e.clientY };
+      this.reveal();
+    }, { passive: true, capture: true });
+    window.addEventListener('wheel', () => this.reveal(), { passive: true, capture: true });
+    window.addEventListener('keydown', (e) => this.reveal(e.key === 'Tab'), { capture: true });
   }
 
   /** `el` may change (e.g. a panel created later): it is looked up each time. */
   add(el: () => HTMLElement | null): void {
-    this.items.push({ el, timer: 0 });
+    this.items.push(el);
   }
 
-  /** Show everything now, then let it recede as usual (e.g. on entering a stage). */
-  reveal(): void {
-    for (const it of this.items) this.show(it);
-    if (this.enabled) for (const it of this.items) this.scheduleHide(it);
-  }
-
-  private show(it: Recede['items'][number]): void {
-    clearTimeout(it.timer);
-    it.timer = 0;
-    const el = it.el();
-    if (el?.classList.contains('receded')) {
-      el.classList.remove('receded');
-      this.onChange?.();
+  /** Show everything now, and start waiting again; `all`: even in a quiet moment (Tab is looking for them). */
+  reveal(all = false): void {
+    const quiet = !all && !!this.opts.quiet?.();
+    let changed = false;
+    for (const it of this.items) {
+      const el = it();
+      if (!el) continue;
+      const away = quiet && !this.isNear(el) && !this.keyboardIn(el);
+      if (el.classList.contains('receded') === away) continue;
+      el.classList.toggle('receded', away);
+      changed = true;
     }
+    if (changed) this.opts.onChange?.();
+    if (!this.enabled) return;
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.hide(), this.delay);
   }
 
-  private scheduleHide(it: Recede['items'][number]): void {
-    if (it.timer) return;
-    it.timer = window.setTimeout(() => {
-      it.timer = 0;
-      const el = it.el();
-      if (!el || el.contains(document.activeElement)) return;
-      if (this.isNear(el)) return;
+  private hide(): void {
+    // Something keeps a panel up for now: look again later.
+    this.timer = window.setTimeout(() => this.hide(), this.delay);
+    if (this.opts.hold?.()) return;
+    let changed = false;
+    for (const it of this.items) {
+      const el = it();
+      if (!el || el.classList.contains('receded') || this.keyboardIn(el) || this.isNear(el)) continue;
       el.classList.add('receded');
-      this.onChange?.();
-    }, this.delay);
+      changed = true;
+    }
+    if (changed) this.opts.onChange?.();
+  }
+
+  /** Focus put there with the keyboard (a clicked button keeps focus too, and must not hold the panel). */
+  private keyboardIn(el: HTMLElement): boolean {
+    const a = document.activeElement;
+    return !!a && el.contains(a) && a.matches(':focus-visible');
   }
 
   private isNear(el: HTMLElement): boolean {
@@ -76,15 +89,5 @@ export class Recede {
     const r = el.getBoundingClientRect();
     const n = this.near;
     return this.last.x > r.left - n && this.last.x < r.right + n && this.last.y > r.top - n && this.last.y < r.bottom + n;
-  }
-
-  private update(): void {
-    if (!this.enabled) return;
-    for (const it of this.items) {
-      const el = it.el();
-      if (!el) continue;
-      if (this.isNear(el)) this.show(it);
-      else this.scheduleHide(it);
-    }
   }
 }

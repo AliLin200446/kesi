@@ -696,9 +696,99 @@ html.tour, html.tour * { cursor: none !important; }
   font: italic 18px var(--serif-en); letter-spacing: 0.04em; color: #d9d4c9; opacity: 0; transition: opacity 900ms ease;
 }
 #tour-url.on { opacity: 0.9; }
+html.tour .lil-gui.root { display: none; } /* not part of the recording */
 /* The tour's cursor cannot set :hover; .tour-hover stands in for it. */
 html.tour .panel button.tour-hover:not(:disabled) { border-color: rgba(0, 0, 0, 0.35); }
 html.tour #guide .gcard.tour-hover:not(.off) { border-color: rgba(0, 0, 0, 0.3); transform: translateY(-2px); }
 html.tour #stepnav button.tour-hover { color: var(--ink); }
 html.tour #viewbar .rush.tour-hover, html.tour #viewbar .toggles button.tour-hover { color: #eee9de; }
 html.tour body[data-stage='weave'] .panel.weave button.tour-hover:not(:disabled) { text-decoration-color: rgba(38, 37, 42, 0.5); border: 0; }
+
+/* ===================== Submission pass (phase A) ===================== */
+/* First screen: two lines for someone who has never seen weaving, and what is on show. */
+#idle .side { max-width: 340px; }
+#idle .en.line { margin: 0 0 10px; line-height: 1.5; }
+#idle .line.do { margin-top: 18px; color: #d8d3c9; }
+#idle .caption {
+  position: absolute; left: max(40vw, 9vw + 420px); right: 5vw; bottom: 30px; margin: 0; text-align: center;
+  font: italic 16px var(--serif-en); color: #cfcac0; text-shadow: 0 0 10px rgba(0, 0, 0, 0.8); opacity: 0; transition: opacity 700ms ease;
+}
+#idle .caption.on { opacity: 1; }
+
+/* ① each thread with its name under it. */
+#left .swatches { grid-template-columns: repeat(4, 1fr); gap: 6px 6px; }
+#left .swatches .sw { aspect-ratio: auto; border: 0; background: none; padding: 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#left .swatches .sw i { display: block; height: 28px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, 0.15); }
+#left .swatches .sw span { font: 12px/1.1 var(--serif-en); color: var(--dim); text-align: center; }
+#left .swatches .sw span:empty { display: none; }
+#left .swatches .sw.on { outline: 0; background: none; }
+#left .swatches .sw.on i { outline: 2px solid #2b2723; outline-offset: 1px; }
+#left .swatches .sw.on span { color: var(--ink); }
+
+@media (max-width: 759px) {
+  #idle { padding: 5vh 6vw 0; }
+  #idle .en.line { font-size: 14px; margin-bottom: 7px; line-height: 1.4; }
+  #idle .line.do { margin-top: 10px; }
+  #idle .term-line { font-size: 15px; margin-bottom: 12px; }
+  #idle .begin { margin-top: 12px; }
+  #idle .caption { left: 5vw; right: 5vw; bottom: 14px; font-size: 14px; }
+  #left .swatches { grid-template-columns: repeat(6, 1fr); }
+  #left .swatches .sw span { font-size: 11px; }
+  #stages { white-space: nowrap; }
+  #stages button { padding: 6px 7px; font-size: 13px; letter-spacing: 0; }
+  #stages .link { width: 12px; }
+  /* Expert sits under the steps, not on them; in ② there is no room beside the cloth (Fine-tune is there). */
+  .lil-gui.root { top: 64px; right: 0; }
+  .lil-gui.root.closed { width: 92px; }
+  body[data-stage='tech'] .lil-gui.root { display: none; }
+  /* ③ how the cloth is seen and "Finish now" on one line, under the loom. */
+  #viewbar { width: 100vw; flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 4px 12px; pointer-events: none; bottom: calc(46vh + 2px); bottom: calc(46dvh + 2px); }
+  #viewbar > button { pointer-events: auto; }
+  #viewbar .toggles { flex-wrap: wrap; justify-content: center; }
+  /* The finished screen: words, cloth, record, then what to do with them. */
+  #finish .actions { top: calc(78% + 20px); bottom: auto; gap: 2px 14px; }
+}
+
+@media (max-width: 759px) {
+  /* ② the choices scroll on their own ground when Fine-tune makes them tall. */
+  #guide { max-height: 64vh; max-height: 64dvh; overflow-y: auto; background: var(--wall); }
+}
+/* A phone held sideways: the first screen side by side, all of it in view. */
+@media (max-height: 479px) {
+  #idle { padding: 14px 0 0 4vw; gap: 14px; background: none; }
+  #idle .vt h1 { font-size: 30px; }
+  #idle .side { max-width: 40vw; padding-top: 0; }
+  #idle .title-en { margin: 0 0 2px; }
+  #idle .title-en .term { font-size: 22px; }
+  #idle .term-line { font-size: 14px; line-height: 1.35; margin: 0 0 8px; }
+  #idle .en.line { font-size: 13px; line-height: 1.32; margin: 0 0 6px; }
+  #idle .line.do { display: none; }
+  #idle .begin { margin-top: 6px; }
+  #idle .caption { left: 52vw; right: 16px; bottom: 8px; font-size: 13px; }
+  /* The finished screen too: the cloth left, the record and the buttons right. */
+  #finish .ft { left: auto; right: 4vw; top: 50px; width: 40vw; }
+  #finish .ft h2 { font-size: 18px; }
+  #finish .card { left: auto; right: 4vw; top: 82px; bottom: auto; width: 40vw; }
+  #finish .seal { width: 40px; height: 40px; right: -8px; bottom: -8px; }
+  #finish .actions { left: auto; right: 4vw; top: calc(82px + 40vw * 0.625 + 10px); bottom: auto; width: 40vw; gap: 0 10px; justify-content: flex-start; }
+}
+
+/* ①②③ need the height: a phone held sideways is asked to turn (the weaving goes on). */
+@media (max-height: 479px) and (orientation: landscape) and (any-pointer: coarse) {
+  body:not(.idle):not(.finished)::after { content: 'Turn your phone upright to draw and weave'; position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 0 10vw; text-align: center; background: #14120f; color: #e6e1d6; font: 400 20px/1.4 var(--serif-en); }
+}
+
+/* Fingers: every target at least 44 px. */
+@media (any-pointer: coarse) {
+  #stages button, #stepnav button, #viewbar button, #finish .actions button, #idle .begin,
+  .panel button, body[data-stage='weave'] .panel.weave button, #guide .nav button, #guide .more button, .export-cover button { min-width: 44px; min-height: 44px; }
+  .panel summary, #guide .more summary { min-height: 44px; line-height: 44px; }
+  #stages button.on, #stepnav .next, #viewbar .rush, #finish .actions button { box-shadow: none; border-bottom: 0; text-decoration: underline; text-decoration-color: rgba(143, 74, 61, 0.9); text-decoration-thickness: 1px; text-underline-offset: 6px; }
+  .panel input[type='range'], .panel.weave input.thin, #guide input[type='range'] { height: 44px; }
+  #left .swatches .sw i { height: 44px; }
+  /* The rack keeps its order (a hue per column, light to dark); it scrolls sideways. */
+  .panel .rack { grid-template-columns: repeat(12, 44px); grid-template-rows: repeat(8, 44px); overflow-x: auto; padding-bottom: 6px; }
+  #guide .more .sw, #guide .more .sw.mini { width: 44px; height: 44px; }
+  #guide-lines .dot::before { content: ''; position: absolute; inset: -17px; border-radius: 50%; }
+  .lil-gui.root > .title { height: 44px; line-height: 44px; }
+}

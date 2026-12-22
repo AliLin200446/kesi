@@ -40,10 +40,10 @@ const ICON: Record<Tool, string> = {
   eyedropper: svg('<path d="M14.5 6.5l3 3"/><path d="M16 5a2.1 2.1 0 0 1 3 3l-1.5 1.5-3-3z"/><path d="M14.5 8 6 16.5 5 19l2.5-1L16 9.5"/>'),
 };
 
-export const TOOLS: { id: Tool; en: string; key: string; hint: string; more?: boolean }[] = [
-  { id: 'brush', en: 'Brush', key: 'B', hint: 'Pick a thread and paint across the warps; [ ] for size' },
-  { id: 'fill', en: 'Fill', key: 'G', hint: 'Click to fill the highlighted area with this thread' },
-  { id: 'eyedropper', en: 'Picker', key: 'I', hint: 'Click to pick up the thread there', more: true },
+export const TOOLS: { id: Tool; en: string; key: string; hint: string; touchHint?: string; more?: boolean }[] = [
+  { id: 'brush', en: 'Brush', key: 'B', hint: 'Pick a thread and paint across the warps; [ ] for size', touchHint: 'Pick a thread and paint across the warps' },
+  { id: 'fill', en: 'Fill', key: 'G', hint: 'Click to fill the highlighted area with this thread', touchHint: 'Tap an area to fill it with this thread' },
+  { id: 'eyedropper', en: 'Picker', key: 'I', hint: 'Click to pick up the thread there', touchHint: 'Tap to pick up the thread there', more: true },
 ];
 
 const rgb = (p: Uint8Array, i: number) => `rgb(${p[i * 3]},${p[i * 3 + 1]},${p[i * 3 + 2]})`;
@@ -111,7 +111,8 @@ export class DrawPanel {
       const b = document.createElement('button');
       b.className = 'thread';
       b.style.background = `rgb(${c[0]},${c[1]},${c[2]})`;
-      b.title = `add rgb(${c.join(', ')})`;
+      b.title = 'Add this thread';
+      b.setAttribute('aria-label', 'Add this thread');
       b.onclick = () => hooks.onAddThread(c);
       this.rack.appendChild(b);
     });
@@ -152,9 +153,14 @@ export class DrawPanel {
     for (let i = 0; i < n; i++) {
       const b = document.createElement('button');
       b.className = 'sw';
-      b.style.background = rgb(p, i);
       const name = DEFAULT_THREADS[i] && p.slice(i * 3, i * 3 + 3).join() === hexBytes(DEFAULT_THREADS[i].hex) ? DEFAULT_THREADS[i].en : '';
-      b.title = `${i === 0 ? 'Ground · ' : ''}${name || `Thread ${i + 1}`}`;
+      // The name stands under its thread (no hover needed); threads added from the rack or an image have none.
+      const chip = document.createElement('i');
+      chip.style.background = rgb(p, i);
+      const cap = document.createElement('span');
+      cap.textContent = name;
+      b.append(chip, cap);
+      b.setAttribute('aria-label', name || (i === 0 ? 'Ground thread' : `Thread ${i + 1}`));
       b.onclick = () => {
         this.ui.color = i;
         if (this.ui.tool === 'eyedropper') this.ui.tool = 'brush';

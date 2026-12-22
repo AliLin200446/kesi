@@ -950,3 +950,52 @@ Checklist
 - Found at the production check: on phones ① pinned its panel over the cloth (the unscoped `#left` rule at style.css:395 beat the narrow rule). Now a bottom sheet in every stage; ① keeps its step line on one line, and the camera fit leaves room for it.
 - Should 1: `dvh` after the `vh` fallbacks for the sheet height and the step line, so they match `canvas.clientHeight` under mobile toolbars. Nit 3: comment by `STEP_TEXT.draw`. Nits 1–2 left (design call; a later cascade cleanup).
 - Tour: the cursor closes the view menu after Turn over, so the last frame is clean. Re-timed at 1920×1080: no mark late, done in 29.2 s.
+
+## REVIEW · Submission phase A (2026-12-21, review subagent)
+
+Scope: the uncommitted tree on v2-integration (README.md, docs/SPEC.md, index.html, package.json, src/interact/orbit.ts + test, src/main.ts, src/tour/tour.ts, src/ui/draw-panel.ts, guide-overlay.ts, recede.ts, style.css, src/weave/drawing.ts, new scripts/check-anon.mjs). Read the diff and the code around it; searched `dist/` with a separate script; ran the production build in the browser pane (`vite preview`, emulated viewports) at 390×844, 375×667, 667×375, 844×390, 1024×768, 1440×900.
+
+Checklist
+1. 越界: pass. Only files phase A needs; no new dependency.
+2. 契约一致性: pass / n.a. No contract type or layout changed; `DEFAULT_THREADS[0].en` is a label only.
+3. 边界情况: checked live: Begin pressed during the 500 ms cloth→loom swap (lands on a clean ①, no error); a simulated 95 s absence returns to the finished cloth; ③ afterwards opens front-lit on the loom. Small and landscape viewports: see must 1, should 1–3. `turnTo` with zoom: read through, turning, zooming about a point and turning back stays consistent.
+4. 禁止伪造: pass. The idle cloth is the real build; the lamp is a light intensity (`IDLE_BACK_LIGHT`), marked as a visual choice.
+5. 常量出处: no new craft constants. First-screen copy: see should 4.
+6. 测试与构建: `npx tsc --noEmit` clean; 17 files / 187 tests pass; `npm run build` passes, including check-anon.
+
+Anonymity: no author trace found in what is served.
+- `dist/` (index.html, 3 js, 1 css): no author name or alias (either order, Chinese or Latin), e-mail, personal domain, GitHub account, local path, project id or source map. Names present are third-party licence notices only (lil-gui, Mediabunny). The seal reads 缂丝. Title and head have no author meta.
+- Production `window.kesi` has only `loadLoom`; `kesiIdle` is absent. Console text is neutral (`tour: …`, `video … MB`, also with `?debug=1`).
+- Export names are `kesi-*`. The record-card PNG has only IHDR/IDAT/IEND chunks (checked). The MP4 sets no tags; Mediabunny writes its own handler name (code reading; no video exported).
+- Share uses `location.origin`, so it is neutral on a neutral host. The tour address is not drawn on localhost or `*.vercel.app`.
+
+**must**
+1. index.html:54–59 + style.css:429, 710–714: on a phone held sideways the first screen cannot be left. At 844×390 the two new lines push Begin to y 397–437, below the 390 px viewport. `#idle` is fixed and does not scroll, and Enter is the only other way in, so a touch visitor is stuck. With the text cut back to about its old length, Begin sat at 256–295. Fix: a `max-height` rule (smaller top padding and type, or a wider text column), or let `#idle` scroll with pointer events on.
+
+**should**
+1. main.ts:260–264, 279–290 + orbit.ts:147–160: below 760 px wide and in landscape, the insets exceed the height, `ah` clamps to 1 px and the camera backs off until the cloth disappears. Seen at 667×375: the first screen shows only words. By the same arithmetic the finished screen reserves about 558 of 375 px. Fix: cap top + bottom insets at a share of the height, or use the side-by-side layout in landscape.
+2. main.ts:245–256: on narrow screens `loomOrbit` shifts the loom but does not fit its size to the free height. At 375×667 the loom's top beam runs through Begin on the first screen and touches the headline on the finished screen.
+3. main.ts:389 / technique-guide: on phones, opening Fine-tune in ② makes the sheet taller but the cloth is not refitted, so "This block" and the question lie over the dark cloth and are hard to read (seen at 375×667 and 390×844). Likely older than this diff, but the 44 px rows make it worse. Fix: refit on the `details` toggle, or give the sheet a ground.
+4. index.html:56: "every block of colour has a shuttle of its own" does not match the record card, which says 24 shuttles for the sample's handful of blocks (C7 counts one per continuous run). "A slit stays open" is also unqualified, although ② offers 搭梭, which closes it (kesi-reference §1). Shuttle allocation is not sourced in kesi-reference (§8 leaves it open). Suggest "at least one shuttle of its own" and "a slit stays open unless the weaver joins it", and add the shuttle statement to the to-verify list.
+5. scripts/check-anon.mjs:12–13: it can miss traces. It has no pattern for the author's Chinese name, e-mail addresses, the reversed name order, or general local paths (`/Users/`, `file://`), and cannot see text inside compressed images or encoded strings. It also cannot see the host name: Vercel's generated deployment addresses can contain the account or team name. Add the patterns, and make "open the exact submission address signed out, check host, redirects and access" a manual step.
+
+**nit**
+1. tour.ts:375: only `*.vercel.app` suppresses the closing address. A neutral custom domain would be drawn into the recording, which must carry no address. Consider an allow-list of the public site's host, supplied without putting its name in the bundle, or a URL flag.
+2. recede.ts:50–63: on the finished screen a pointer left resting on or near the panel (e.g. after moving Speed) keeps the panel over the left of the cloth until it moves. Also, Tab no longer brings the panels back there, against the comment at line 34. By reading.
+3. main.ts resize(): a resize during a live `loomMove` leaves the old target, so the camera settles on the old framing. Older code, but the insets now matter more.
+4. technique-guide.ts:140: a card's longer note shows on hover or focus only; by touch it appears once the card is chosen (undoable, and the short gloss is always visible).
+5. main.ts:2137: with `?idle=0` the first screen's words and a dead Begin show until the script has loaded.
+
+**Not verified**: real phones or tablets, and Safari / Firefox; the actual submission address (none exists yet), its headers and access; an exported MP4's bytes; the 20 s fade timed live; the idle loop's own off-loom move and exiting during it (by reading only: `endIdleCloth` clears it); a full `?tour=1` run at pace (the background tab was throttled, marks ~30 s late, so its timing and last frame say nothing); reduced motion.
+
+**Blockers**: must 1.
+
+## DONE · Submission phase A (2026-12-21, Claude)
+
+- Review must 1 fixed: on a phone held sideways the first screen is side by side and Begin is in view (844×390, 667×375). The finished screen is side by side there too. ①②③ need the height, so they ask to turn the phone upright (touch, landscape, under 480 px high).
+- Should 1–3: whatever is kept free, the cloth keeps at least 30 % of the height; the loom steps back when the free height is small; Fine-tune in ② refits the cloth and the choices scroll on their own ground.
+- Should 4: first-screen copy and the ③ panel's line now say each colour block has "its own shuttles", and that a slit opens "unless the weaver joins it".
+- Should 5: more patterns in check-anon (reversed name, e-mail, local paths). The Chinese name is still missing there (TODO: the author supplies it). It cannot check pictures or the address: the live address is checked by hand, signed out.
+- Nit 2: Tab brings the panels back on the finished screen. Nits 1 and 3–5 left.
+- Timed: panels fade 20 s after the last input. `?tour=1` was replayed at 1920×1080 before the review fixes (29.2 s, no late mark), not after them.
+- Not verified: a real phone or tablet; the iOS Simulator (Xcode is not set up on this machine); Safari and Firefox.

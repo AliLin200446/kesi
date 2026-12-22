@@ -143,17 +143,31 @@ export function orbitPick(o: Orbit, s: Surface, px: number, py: number, vw: numb
   return null;
 }
 
-/** Camera that shows the whole cloth face-on, leaving `insetLeft`/`insetRight` device px free. */
-export function fitOrbit(s: Surface, vw: number, vh: number, insetLeft = 0, insetRight = 0): Orbit {
+/** Camera that shows the whole cloth face-on, leaving the insets (device px) free. */
+export function fitOrbit(s: Surface, vw: number, vh: number, insetLeft = 0, insetRight = 0, insetTop = 0, insetBottom = 0): Orbit {
   const fov = (28 * Math.PI) / 180;
   const t = Math.tan(fov / 2);
   const aw = Math.max(1, vw - insetLeft - insetRight);
-  const distH = (s.height / 2 / t) * 1.1;
+  const ah = Math.max(1, vh - insetTop - insetBottom);
+  const distH = (s.height / 2 / (t * (ah / vh))) * 1.1;
   const distW = (s.width / 2 / (t * (aw / vh))) * 1.1;
   const dist = Math.max(distH, distW);
   // Shift so the cloth centres in the free area: px per unit at the target.
   const ppu = vh / (2 * dist * t);
-  return { yaw: 0, pitch: 0, dist, tx: -((insetLeft - insetRight) / 2) / ppu, ty: 0, tz: 0, fov };
+  return { yaw: 0, pitch: 0, dist, tx: -((insetLeft - insetRight) / 2) / ppu, ty: (insetTop - insetBottom) / 2 / ppu, tz: 0, fov };
+}
+
+/**
+ * Turn the camera to `yaw` so that the cloth turns in place. A fitted camera
+ * looks beside the cloth (its insets shift the target by `fit.tx`); left
+ * alone, half a turn would throw the cloth to the other side of the screen.
+ * Close up the shift shrinks with the distance, so the spot looked at stays.
+ */
+export function turnTo(o: Orbit, yaw: number, fit: Orbit): void {
+  const d = (fit.tx * o.dist) / fit.dist;
+  o.tx += d * (Math.cos(yaw) - Math.cos(o.yaw));
+  o.tz -= d * (Math.sin(yaw) - Math.sin(o.yaw));
+  o.yaw = yaw;
 }
 
 /** Drag to orbit, right/shift drag to pan, wheel/pinch to zoom towards the pointer. */
@@ -166,6 +180,8 @@ export function attachOrbitControls(
   onChange: () => void,
   /** World point under a device pixel, replacing the cloth pick (the loom scene). */
   pickPoint?: (px: number, py: number) => V3 | null,
+  /** Set the yaw some other way (e.g. turning in place). */
+  setYaw: (yaw: number) => void = (yaw) => (o.yaw = yaw),
 ): void {
   const dpr = () => window.devicePixelRatio || 1;
   const pointers = new Map<number, { x: number; y: number }>();
@@ -224,7 +240,7 @@ export function attachOrbitControls(
         o.ty += m[1];
         o.tz += m[2];
       } else {
-        o.yaw -= dx * 0.006;
+        setYaw(o.yaw - dx * 0.006);
         o.pitch = Math.max(-1.35, Math.min(1.35, o.pitch + dy * 0.006));
       }
       onChange();

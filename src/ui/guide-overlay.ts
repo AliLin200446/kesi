@@ -29,6 +29,7 @@ export interface OverlayFrame {
 const MAG = 176; // css px
 const ZOOM = 3;
 const FADE_OUT = 380;
+const COARSE = typeof window !== 'undefined' && window.matchMedia('(any-pointer: coarse)').matches;
 
 export class GuideOverlay {
   readonly el: HTMLElement;
@@ -97,7 +98,8 @@ export class GuideOverlay {
 
   private syncDots(f: OverlayFrame, ring: [number, number] | null): void {
     const want = new Set(f.others.map((o) => o.key));
-    const at = spreadDots(f.others.map((o) => o.at), ring);
+    // Fingers need more room: each dot's touch target is 44 px (style.css).
+    const at = spreadDots(f.others.map((o) => o.at), ring, COARSE ? 44 : 18);
     for (const [k, b] of this.dots) if (!want.has(k)) { b.remove(); this.dots.delete(k); }
     for (const [i, o] of f.others.entries()) {
       let b = this.dots.get(o.key);
